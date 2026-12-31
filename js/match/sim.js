@@ -1,0 +1,943 @@
+// סימולציית המשחק החי: פיזיקת כדור, AI של שחקנים ושוערים, חוקים והתחלות מחדש.
+// אין כאן DOM או רינדור, כדי שאפשר יהיה לבדוק את המנוע גם בלי דפדפן.
+import { HALF_W, HALF_D, GOAL_HALF, GOAL_H, BALL_R, NET_DEPTH } from './dims.js';
+
+const G = 17.5;
+const BOUNCE = -0.48;
+const FRICTION = 0.92;
+const BASE_SPEED = 7.1;
+const SPRINT = 1.24;
+const CONTROL_R = 1.05;
+
+// מבנה 4-3-3 במסגרת הקבוצה (u לאורך כיוון ההתקפה, v לרוחב)
+const SHAPE = [[-58, 0], [-34, -24], [-39, -9], [-39, 9], [-34, 24], [-17, -14], [-25, 0], [-17, 14], [-3, -27], [-1, 0], [-3, 27]];
+const KICKOFF_SHAPE = [[-58, 0], [-30, -22], [-34, -8], [-34, 8], [-30, 22], [-14, -12], [-20, 0], [-14, 12], [-3, -24], [-1.2, 0.6], [-3, 24]];
+
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const len = (x, z) => Math.sqrt(x * x + z * z);
+function segDist(px, pz, ax, az, bx, bz) {
+  const dx = bx - ax, dz = bz - az;
+  const l2 = dx * dx + dz * dz || 1;
+  const t = clamp(((px - ax) * dx + (pz - az) * dz) / l2, 0, 1);
+  return len(px - (ax + t * dx), pz - (az + t * dz));
+}
+
+export class Sim {
+  constructor({ teams, diff, userTeam = 0, mode = 'manager', userIdx = 9, matchSeconds = 90, rng = Math.random, onEvent = () => {} }) {
+    this.teams = teams;
+    this.diff = diff;
+    this.userTeam = userTeam;
+    this.mode = mode;
+    this.rng = rng;
+    this.onEvent = onEvent;
+    this.matchSeconds = matchSeconds;
+    this.clock = 0;
+    this.half = 1;
+    this.score = [0, 0];
+    this.state = 'kickoff';
+    this.stateT = 0;
+    this.tactics = { pressure: 1, line: 0 }; // של קבוצת המשתמש
+    this.subsUsed = 0;
+    this.ball = { x: 0, y: BALL_R, z: 0, vx: 0, vy: 0, vz: 0, spin: 0, owner: null, lastTeam: 0, lastKicker: null, lastPasser: null, passTarget: null, shot: null, noTouch: null, noTouchT: 0, rot: 0 };
+    this.players = [];
+    teams.forEach((tm, ti) => {
+      tm.players.forEach((d, i) => {
+        this.players.push(this.makeEntity(d, ti, i));
+      });
+    });
+    this.controlled = mode === 'player' ? this.players.find((p) => p.team === userTeam && p.data.isUser) || this.players[userIdx] : this.players[userIdx];
+    this.fixedControl = mode === 'player';
+    this.requestPass = 0;
+    this.switchCd = 0;
+    this.restart = null;
+    this.goalInfo = null;
+    this.stats = this.players.map(() => ({ goals: 0, assists: 0, shots: 0, onTarget: 0, passes: 0, tackles: 0, saves: 0 }));
+    this.possTime = [0, 0];
+    this.kickoff(0);
+  }
+
+  makeEntity(d, team, slot) {
+    return {
+      data: d, team, slot, pos: d.pos, isGK: d.pos === 'GK',
+      x: 0, z: 0, vx: 0, vz: 0, heading: team === 0 ? Math.PI / 2 : -Math.PI / 2, speed: 0, turn: 0,
+      stamina: d.stamina ?? 100, sprinting: false,
+      act: null, actT: 0, stun: 0, skillT: 0, kickCd: 0, decideT: Math.random() * 0.3, holdT: 0,
+      dive: null, celebrate: null, emote: null, id: team * 11 + slot,
+    };
+  }
+
+  dir(team) { return team === 0 ? 1 : -1; }
+  stat(p, i) { return p.data.stats ? p.data.stats[i] : p.data.ovr; }
+  hasStyle(p, s) { return p.data.styles && p.data.styles.includes(s); }
+  emit(type, data = {}) { this.onEvent(type, data); }
+
+  // ---------- התחלות ----------
+  kickoff(team) {
+    const b = this.ball;
+    Object.assign(b, { x: 0, y: BALL_R, z: 0, vx: 0, vy: 0, vz: 0, spin: 0, owner: null, passTarget: null, shot: null, noTouch: null });
+    for (const p of this.players) {
+      const d = this.dir(p.team);
+      let [u, v] = KICKOFF_SHAPE[p.slot];
+      if (p.team !== team && p.slot >= 8) u = -10 - (p.slot === 9 ? 0 : 2);
+      p.x = u * d; p.z = v * d; p.vx = p.vz = 0; p.speed = 0;
+      p.heading = d > 0 ? Math.PI / 2 : -Math.PI / 2;
+      p.act = null; p.stun = 0; p.dive = null; p.celebrate = null; p.emote = null;
+    }
+    const taker = this.players.find((p) => p.team === team && p.slot === 9);
+    taker.x = -0.9 * this.dir(team); taker.z = 0;
+    b.owner = taker; b.lastTeam = team;
+    this.state = 'kickoff'; this.stateT = 0;
+    this.kickoffTeam = team;
+    this.restart = null;
+    if (team === this.userTeam && !this.fixedControl) this.setControlled(taker);
+  }
+
+  setControlled(p) { if (p && p.team === this.userTeam) this.controlled = p; }
+
+  beginRestart(kind, team, x, z) {
+    const b = this.ball;
+    Object.assign(b, { x, y: BALL_R, z, vx: 0, vy: 0, vz: 0, spin: 0, owner: null, passTarget: null, shot: null });
+    let taker;
+    const mates = this.players.filter((p) => p.team === team && !p.isGK);
+    if (kind === 'goalkick') taker = this.players.find((p) => p.team === team && p.isGK);
+    else taker = mates.reduce((best, p) => (len(p.x - x, p.z - z) < len(best.x - x, best.z - z) ? p : best), mates[0]);
+    const off = kind === 'throw' ? 0.2 : 0.8;
+    taker.x = x - Math.sign(x || 1) * (kind === 'corner' ? off : 0) * (kind === 'goalkick' ? 1 : 1);
+    taker.z = z + (kind === 'throw' ? Math.sign(z) * 0.4 : 0);
+    if (kind === 'goalkick') taker.x = x - Math.sign(x) * 0.6;
+    b.owner = taker; b.lastTeam = team;
+    taker.vx = taker.vz = 0;
+    this.restart = { kind, team, taker, t: 0 };
+    this.state = 'restart'; this.stateT = 0;
+    if (team === this.userTeam && !this.fixedControl) this.setControlled(taker);
+    this.emit('restart', { kind, team });
+  }
+
+  // ---------- צעד סימולציה ----------
+  step(dt, input) {
+    this.stateT += dt;
+    if (this.state === 'play' || this.state === 'restart' || this.state === 'kickoff') {
+      if (this.state === 'play') this.clock += dt;
+      if (this.ball.owner) this.possTime[this.ball.owner.team] += dt;
+    }
+    if (this.state === 'kickoff' && this.stateT > 0.9) this.state = 'play';
+    if (this.state === 'restart' && this.restart) this.updateRestart(dt, input);
+
+    this.switchCd -= dt;
+    this.requestPass = Math.max(0, this.requestPass - dt);
+    const live = this.state === 'play' || this.state === 'restart' || this.state === 'kickoff';
+    for (const p of this.players) {
+      p.kickCd -= dt; p.stun = Math.max(0, p.stun - dt); p.skillT = Math.max(0, p.skillT - dt);
+      if (p.act) { p.actT += dt; if (p.actT > p.act.dur) { p.act = null; } }
+    }
+    if (live) {
+      this.updateControlled(dt, input);
+      this.updateAI(dt);
+    } else if (this.state === 'goal') {
+      this.updateCelebration(dt);
+    } else {
+      for (const p of this.players) this.moveTo(p, p.x, p.z, dt, 0.4);
+    }
+    this.integratePlayers(dt);
+    this.updateBall(dt);
+    if (this.state === 'play' && this.clock >= this.matchSeconds / 2 && this.half === 1) { this.half = 2; this.state = 'halftime'; this.stateT = 0; this.emit('half'); }
+    if (this.state === 'play' && this.clock >= this.matchSeconds) { this.state = 'end'; this.stateT = 0; this.emit('end'); }
+  }
+
+  updateRestart(dt, input) {
+    const r = this.restart;
+    r.t += dt;
+    const b = this.ball;
+    const taker = r.taker;
+    b.owner = taker;
+    // שאר השחקנים מתמקמים
+    const userTakes = r.team === this.userTeam && taker === this.controlled;
+    const wait = userTakes ? 3.2 : r.kind === 'goalkick' ? 1.4 : 1.1;
+    if (r.t > 0.6 && userTakes && input && (input.passPressed || input.kickReleased || input.heightPressed)) {
+      this.state = 'play';
+      this.restart = null;
+      return; // הקלט יטופל בעדכון השחקן הנשלט
+    }
+    if (r.t > wait) {
+      this.state = 'play';
+      this.restart = null;
+      if (r.kind === 'corner') this.cross(taker);
+      else { const t = this.bestPass(taker, r.kind === 'goalkick' ? 0.4 : 0); if (t) this.pass(taker, t, r.kind === 'goalkick'); else this.pass(taker, this.nearestMate(taker), false); }
+    }
+  }
+
+  // ---------- שחקן נשלט ----------
+  updateControlled(dt, input) {
+    const c = this.controlled;
+    if (!c || !input) return;
+    const b = this.ball;
+    if (!this.fixedControl) {
+      // מעבר אוטומטי לשחקן שקיבל כדור
+      if (b.owner && b.owner.team === this.userTeam && b.owner !== c && !b.owner.isGK) this.setControlled(b.owner);
+      if ((input.switchPressed || (input.passPressed && b.owner !== c)) && !(b.owner && b.owner.team === this.userTeam)) { this.switchToNearest(); input.passPressed = false; }
+      if (!b.owner || b.owner.team !== this.userTeam) {
+        const dc = len(this.controlled.x - b.x, this.controlled.z - b.z);
+        if (dc > 30 && this.switchCd <= 0) { this.switchToNearest(); this.switchCd = 1.6; }
+      }
+    } else if (input.passPressed && !(b.owner === c)) {
+      this.requestPass = 1.2;
+      this.emit('request');
+    }
+    const p = this.controlled;
+    if (p.stun > 0 || (p.act && p.act.type === 'slide')) return;
+    if (this.state === 'restart' && this.restart && this.restart.taker === p) {
+      // מכוון לפני הבעיטה
+      if (input.mx || input.mz) p.heading = Math.atan2(input.mx, input.mz);
+      return;
+    }
+    if (this.state === 'kickoff' && b.owner === p) { /* מותר לזוז מיד */ }
+    const mag = Math.min(1, len(input.mx, input.mz));
+    const sprint = input.sprint && p.stamina > 4 && mag > 0.2;
+    const sp = this.maxSpeed(p) * (sprint ? SPRINT * (this.hasStyle(p, 'rapid') ? 1.06 : 1) : 1) * (p.skillT > 0 ? 1.2 : 1);
+    p.sprinting = sprint;
+    p.tvx = (mag > 0.05 ? input.mx / Math.max(1e-6, len(input.mx, input.mz)) : 0) * sp * mag;
+    p.tvz = (mag > 0.05 ? input.mz / Math.max(1e-6, len(input.mx, input.mz)) : 0) * sp * mag;
+    p.userDriven = true;
+    if (sprint) p.stamina = Math.max(0, p.stamina - dt * 3.2);
+
+    const hasBall = b.owner === p;
+    if (hasBall) {
+      if (input.kickReleased) this.shoot(p, input.kickCharge, input.aim, true);
+      else if (input.passPressed) { const t = this.userPassTarget(p, input); if (t) this.pass(p, t, false); }
+      else if (input.heightPressed) { const t = this.userPassTarget(p, input, true); if (input.aim && this.inShootingZone(p) && !t) this.shoot(p, 0.55, input.aim, true, true); else if (t) this.lob(p, t); }
+      else if (input.skillPressed && p.skillT <= 0) { p.skillT = 0.55; p.act = { type: 'skill', dur: 0.5 }; p.actT = 0; this.emit('skill', { p }); }
+    } else {
+      if (b.owner && b.owner.team !== p.team) this.tryTackle(p, b.owner, dt);
+      if (input.kickPressed && p.kickCd <= 0) this.slideTackle(p);
+      if (input.heightPressed) this.tryHeader(p, true);
+    }
+  }
+
+  switchToNearest() {
+    const b = this.ball;
+    let best = null, bd = 1e9;
+    for (const p of this.players) {
+      if (p.team !== this.userTeam || p.isGK || p === this.controlled) continue;
+      const d = len(p.x - b.x, p.z - b.z);
+      if (d < bd) { bd = d; best = p; }
+    }
+    if (best) { this.controlled = best; this.emit('switch', { p: best }); }
+  }
+
+  maxSpeed(p) {
+    const pac = this.stat(p, p.isGK ? 4 : 0);
+    let m = BASE_SPEED * (0.84 + (pac / 100) * 0.3) * (0.82 + 0.18 * (p.stamina / 100));
+    m *= p.team === this.userTeam ? this.diff.playerSpeed : this.diff.aiSpeed;
+    if (p.isGK) m *= 0.92;
+    return m;
+  }
+
+  // ---------- AI ----------
+  updateAI(dt) {
+    const b = this.ball;
+    const possTeam = b.owner ? b.owner.team : null;
+    // מי רודף אחרי הכדור בכל קבוצה
+    const chasers = [null, null], seconds = [null, null];
+    const px = b.x + b.vx * 0.35, pz = b.z + b.vz * 0.35;
+    for (const team of [0, 1]) {
+      let best = null, bd = 1e9, sec = null, sd = 1e9;
+      for (const p of this.players) {
+        if (p.team !== team || p.isGK) continue;
+        if (this.fixedControl && p === this.controlled) continue;
+        const d = len(p.x - px, p.z - pz);
+        if (d < bd) { sec = best; sd = bd; best = p; bd = d; } else if (d < sd) { sec = p; sd = d; }
+      }
+      chasers[team] = best; seconds[team] = sec;
+    }
+    for (const p of this.players) {
+      if (p === this.controlled && !this.fixedControl && p.userDriven) { p.userDriven = false; continue; }
+      if (p === this.controlled && this.fixedControl && p.userDriven) { p.userDriven = false; continue; }
+      p.userDriven = false;
+      if (p.stun > 0 || (p.act && p.act.type === 'slide')) { p.tvx = p.vx * 0.9; p.tvz = p.vz * 0.9; continue; }
+      if (p.isGK) { this.aiKeeper(p, dt); continue; }
+      if (b.owner === p) { this.aiCarrier(p, dt); continue; }
+      if (this.state !== 'play') { this.aiShape(p, dt, possTeam); continue; }
+      if (!b.owner) {
+        if (b.passTarget === p) { this.moveTo(p, b.x + b.vx * 0.25, b.z + b.vz * 0.25, dt, 1, true); continue; }
+        if (chasers[p.team] === p && !(b.passTarget && b.passTarget.team === p.team && len(b.passTarget.x - b.x, b.passTarget.z - b.z) < len(p.x - b.x, p.z - b.z))) { this.moveTo(p, px, pz, dt, 1, true); this.tryHeader(p, false); continue; }
+        this.aiShape(p, dt, possTeam);
+        continue;
+      }
+      if (b.owner.team !== p.team) {
+        // הגנה: לחץ ותיקול
+        const press = p.team === this.userTeam ? this.tactics.pressure : this.diff.pressure;
+        const carrier = b.owner;
+        const dCar = len(p.x - carrier.x, p.z - carrier.z);
+        if (chasers[p.team] === p && dCar < 26 * press + 6) {
+          const d = this.dir(p.team);
+          // מתקרב מהצד של השער שלו
+          const gx = carrier.x - d * 0.9, gz = carrier.z * 0.97;
+          this.moveTo(p, gx, gz, dt, Math.min(1.1, 0.75 + press * 0.3), dCar > 4);
+          this.tryTackle(p, carrier, dt);
+          continue;
+        }
+        if (seconds[p.team] === p && dCar < 18) {
+          const d = this.dir(p.team);
+          const gx = carrier.x - d * 6, gz = carrier.z * 0.8;
+          this.moveTo(p, gx, gz, dt, 0.9);
+          this.tryTackle(p, carrier, dt);
+          continue;
+        }
+        this.aiShape(p, dt, possTeam);
+        continue;
+      }
+      // קבוצתי עם הכדור: תמיכה וריצות
+      this.aiShape(p, dt, possTeam);
+    }
+  }
+
+  shapeTarget(p, possTeam) {
+    const b = this.ball;
+    const d = this.dir(p.team);
+    const [bu, bv] = SHAPE[p.slot];
+    const ballU = b.x * d;
+    const poss = possTeam === p.team;
+    const line = p.team === this.userTeam ? this.tactics.line * 5 : 0;
+    let shift = clamp(ballU * 0.6 + (poss ? 13 : -6) + line, -22, 36);
+    let u = bu + shift;
+    if (poss && p.slot >= 8) u = Math.max(u + 6, ballU + 11 + Math.sin(this.clock * 0.7 + p.slot) * 5);
+    if (poss && p.slot >= 5 && p.slot <= 7) u = Math.max(u, ballU - 4 + (p.slot === 6 ? -6 : 3));
+    if (poss && (p.slot === 1 || p.slot === 4)) u += 6;
+    if (!poss && p.slot <= 4) u = Math.min(u, ballU - 3);
+    u = clamp(u, -56, poss ? 52 : 40);
+    let v = bv * 0.88 + (b.z * d) * 0.28;
+    if (poss && p.slot >= 8) v = bv * 0.95 + (b.z * d) * 0.15;
+    v = clamp(v, -HALF_D + 2, HALF_D - 2);
+    return [u * d, v * d];
+  }
+
+  aiShape(p, dt, possTeam) {
+    const [tx, tz] = this.shapeTarget(p, possTeam);
+    this.moveTo(p, tx, tz, dt, 0.72);
+    // בקשת פס לשחקן המשתמש בקריירת שחקן
+  }
+
+  moveTo(p, tx, tz, dt, urgency = 1, sprint = false) {
+    const dx = tx - p.x, dz = tz - p.z;
+    const d = len(dx, dz);
+    const sp = this.maxSpeed(p) * urgency * (sprint ? SPRINT : 1);
+    const arrive = Math.min(1, d / 2.5);
+    if (d < 0.25) { p.tvx = 0; p.tvz = 0; p.sprinting = false; return; }
+    p.tvx = (dx / d) * sp * arrive; p.tvz = (dz / d) * sp * arrive;
+    p.sprinting = sprint && arrive > 0.9;
+    if (p.sprinting) p.stamina = Math.max(0, p.stamina - dt * 1.4);
+  }
+
+  tryTackle(p, carrier, dt) {
+    if (carrier.skillT > 0) return;
+    const d = len(p.x - carrier.x, p.z - carrier.z);
+    if (d > 1.45 || p.kickCd > 0) return;
+    const def = this.stat(p, 4), dri = this.stat(carrier, 3);
+    const base = p.team === this.userTeam ? 0.55 : this.diff.tackle;
+    const chance = base * (def / (def + dri)) * 0.55 * (this.hasStyle(p, 'anticipate') ? 1.25 : 1);
+    if (this.rng() < chance) {
+      this.ball.owner = p; this.ball.lastTeam = p.team;
+      carrier.stun = 0.55; p.kickCd = 0.4;
+      this.stats[p.id].tackles++;
+      this.emit('tackle', { p, from: carrier });
+      if (p.team === this.userTeam && !this.fixedControl) this.setControlled(p);
+    } else {
+      p.kickCd = 0.22;
+    }
+  }
+
+  slideTackle(p) {
+    p.kickCd = 1.1;
+    p.act = { type: 'slide', dur: 0.62 }; p.actT = 0;
+    const h = p.heading;
+    p.vx = Math.sin(h) * 12.5; p.vz = Math.cos(h) * 12.5;
+    p.tvx = p.vx; p.tvz = p.vz;
+    p.sliding = true;
+    this.emit('slide', { p });
+  }
+
+  aiCarrier(p, dt) {
+    const b = this.ball;
+    if (this.state === 'kickoff') {
+      if (this.stateT > 0.55 && (p.team !== this.userTeam || p !== this.controlled)) { this.state = 'play'; const t = this.players.find((q) => q.team === p.team && q.slot === 6); this.pass(p, t, false); }
+      p.tvx = p.tvz = 0;
+      return;
+    }
+    if (this.state === 'restart') { p.tvx = p.tvz = 0; return; }
+    // שחקן המשתמש עם הכדור (אם המשתמש לא נגע) ממשיך ב-AI רק כשאינו נשלט
+    const d = this.dir(p.team);
+    const gx = HALF_W * d;
+    const distGoal = len(gx - p.x, p.z);
+    p.decideT -= dt;
+    // מסירה לשחקן המשתמש שביקש
+    if (this.fixedControl && p.team === this.userTeam && this.requestPass > 0 && this.controlled !== p) {
+      this.requestPass = 0;
+      this.pass(p, this.controlled, len(this.controlled.x - p.x, this.controlled.z - p.z) > 26);
+      return;
+    }
+    let nearOpp = 1e9, ahead = 1e9;
+    for (const q of this.players) {
+      if (q.team === p.team) continue;
+      const dx = q.x - p.x, dz = q.z - p.z; const dd = len(dx, dz);
+      nearOpp = Math.min(nearOpp, dd);
+      if ((dx * d) / (dd || 1) > 0.45) ahead = Math.min(ahead, dd);
+    }
+    if (p.decideT <= 0) {
+      p.decideT = 0.25 + this.rng() * 0.25;
+      const angleOk = Math.abs(p.z) < 24;
+      const shootP = distGoal < 13 ? 0.85 : distGoal < 21 ? 0.5 : distGoal < 30 ? (ahead > 6 ? 0.14 : 0.24) : distGoal < 36 && ahead > 8 ? 0.07 : 0;
+      if (angleOk && this.rng() < shootP) { this.shoot(p, 0.5 + this.rng() * 0.4, null, false); return; }
+      if (this.fixedControl && p.team === this.userTeam && this.rng() < 0.22 && this.controlled !== p) {
+        const c = this.controlled; const lane = this.laneOpen(p, c);
+        if (lane > 2 && (c.x - p.x) * d > -5) { this.pass(p, c, false); return; }
+      }
+      const pressured = nearOpp < 2.8;
+      const space = ahead > 7;
+      let passP = pressured ? 0.38 : space ? 0.03 : 0.12;
+      if (p.slot <= 4 && p.x * d < -20) passP += 0.25; // מגינים מוסרים מהר יותר
+      if (!pressured && this.rng() < 0.12) {
+        const runner = this.players.filter((q) => q.team === p.team && q.slot >= 8 && (q.x - p.x) * d > 4 && (q.x - p.x) * d < 34 && q.x * d < HALF_W - 14)
+          .map((q) => ({ q, room: this.roomBehind(q) })).filter((o) => o.room > 7).sort((a, b) => b.room - a.room)[0];
+        if (runner) { this.pass(p, runner.q, false, Math.min(9, runner.room - 2)); this.emit('through', { p }); return; }
+      }
+      if (this.rng() < passP) {
+        const t = this.bestPass(p, pressured ? -0.2 : 0.25);
+        if (t) { const far = len(t.x - p.x, t.z - p.z) > 30; this.pass(p, t, far && this.rng() < 0.55); return; }
+      }
+      // הגעה לקו הרוחב: הגבהה
+      if (Math.abs(p.z) > 20 && (p.x * d) > 40 && this.rng() < 0.55) { this.cross(p); return; }
+      if (pressured && this.rng() < 0.35 && p.skillT <= 0) { p.skillT = 0.5; p.act = { type: 'skill', dur: 0.5 }; p.actT = 0; this.emit('skill', { p }); }
+    }
+    // כדרור לכיוון השער עם התחמקות
+    let tx = gx - p.x, tz = (Math.abs(p.z) > 14 ? -p.z * 0.35 : -p.z * 0.1);
+    let l = len(tx, tz); tx /= l; tz /= l;
+    for (const q of this.players) {
+      if (q.team === p.team) continue;
+      const dx = p.x - q.x, dz = p.z - q.z; const dd = len(dx, dz);
+      if (dd < 6 && dd > 0.01) { tx += (dx / dd) * (6 - dd) * 0.22; tz += (dz / dd) * (6 - dd) * 0.35; }
+    }
+    if (Math.abs(p.z) > HALF_D - 4) tz -= Math.sign(p.z) * 0.8;
+    l = len(tx, tz) || 1;
+    const sp = this.maxSpeed(p) * (nearOpp < 7 ? 1.0 : 0.9) * (p.skillT > 0 ? 1.2 : 1);
+    p.tvx = (tx / l) * sp; p.tvz = (tz / l) * sp;
+  }
+
+  roomBehind(q) {
+    // כמה מרחב יש לרץ מאחורי קו ההגנה
+    const d = this.dir(q.team);
+    let m = 1e9;
+    for (const o of this.players) {
+      if (o.team === q.team) continue;
+      const du = (o.x - q.x) * d;
+      if (du > -1 && Math.abs(o.z - q.z) < 9) m = Math.min(m, du);
+    }
+    return Math.min(m, HALF_W - q.x * d);
+  }
+
+  laneOpen(a, t) {
+    let m = 1e9;
+    for (const q of this.players) if (q.team !== a.team) m = Math.min(m, segDist(q.x, q.z, a.x, a.z, t.x, t.z));
+    return m;
+  }
+
+  bestPass(p, minProgress = 0) {
+    const d = this.dir(p.team);
+    let best = null, bs = -1e9;
+    for (const t of this.players) {
+      if (t.team !== p.team || t === p) continue;
+      const dist = len(t.x - p.x, t.z - p.z);
+      if (dist < 6 || dist > 48) continue;
+      const prog = ((t.x - p.x) * d) / 30;
+      if (prog < minProgress - 0.6 && !t.isGK) continue;
+      const lane = this.laneOpen(p, t);
+      let open = 1e9;
+      for (const q of this.players) if (q.team !== p.team) open = Math.min(open, len(q.x - t.x, q.z - t.z));
+      let s = prog * 2.4 + Math.min(lane, 6) * 0.5 + Math.min(open, 8) * 0.35 - dist / 45 + this.rng() * 0.5;
+      if (lane < 1.6) s -= 4;
+      if (t.isGK) s -= 2.5;
+      if (this.fixedControl && t === this.controlled) s += 0.8;
+      if (s > bs) { bs = s; best = t; }
+    }
+    return bs > -2 ? best : null;
+  }
+
+  nearestMate(p) {
+    let best = null, bd = 1e9;
+    for (const t of this.players) { if (t.team !== p.team || t === p) continue; const dd = len(t.x - p.x, t.z - p.z); if (dd < bd) { bd = dd; best = t; } }
+    return best;
+  }
+
+  userPassTarget(p, input, lofted = false) {
+    let dx = input.mx, dz = input.mz;
+    if (input.aim) { dx = input.aim.x - p.x; dz = input.aim.z - p.z; }
+    if (!dx && !dz) { dx = Math.sin(p.heading); dz = Math.cos(p.heading); }
+    const l = len(dx, dz) || 1; dx /= l; dz /= l;
+    let best = null, bs = -1e9;
+    for (const t of this.players) {
+      if (t.team !== p.team || t === p) continue;
+      const vx = t.x - p.x, vz = t.z - p.z; const dist = len(vx, vz) || 1;
+      const cos = (vx * dx + vz * dz) / dist;
+      if (cos < 0.35) continue;
+      const s = cos * 3 - dist / (lofted ? 70 : 38) + Math.min(this.laneOpen(p, t), 5) * 0.15 - (t.isGK ? 3 : 0);
+      if (s > bs) { bs = s; best = t; }
+    }
+    return best;
+  }
+
+  inShootingZone(p) { const d = this.dir(p.team); return p.x * d > 30 && Math.abs(p.z) < 26; }
+
+  release(p) {
+    const b = this.ball;
+    b.owner = null; b.lastTeam = p.team; b.lastKicker = p;
+    b.noTouch = p; b.noTouchT = 0.28;
+    p.kickCd = 0.3;
+  }
+
+  pass(p, t, lofted, through = 0) {
+    if (!t) return;
+    const b = this.ball;
+    const dist = len(t.x - p.x, t.z - p.z) + through;
+    const incisive = this.hasStyle(p, 'incisive') ? 1.12 : 1;
+    let speed = clamp(11 + dist * 0.5, 12, 28) * incisive;
+    if (lofted) speed = clamp(12 + dist * 0.28, 14, 25);
+    const lead = dist / speed;
+    const dT = this.dir(p.team);
+    let tx = t.x + t.vx * lead * 0.9 + dT * through, tz = t.z + t.vz * lead * 0.9;
+    tz = clamp(tz, -HALF_D + 1, HALF_D - 1); tx = clamp(tx, -HALF_W + 1, HALF_W - 1);
+    const acc = (this.stat(p, 2) / 100);
+    const err = (1 - acc) * 0.12 * (this.rng() - 0.5) * 2;
+    let dx = tx - p.x, dz = tz - p.z; const l = len(dx, dz) || 1; dx /= l; dz /= l;
+    const c = Math.cos(err), s = Math.sin(err);
+    const ndx = dx * c - dz * s, ndz = dx * s + dz * c;
+    this.release(p);
+    b.x = p.x + ndx * 0.6; b.z = p.z + ndz * 0.6; b.y = BALL_R;
+    b.vx = ndx * speed; b.vz = ndz * speed;
+    b.vy = lofted ? (G * (l / speed)) / 2 : 0.6;
+    b.spin = 0; b.shot = null;
+    b.passTarget = t; b.lastPasser = p; b.lastPassT = this.clock;
+    p.act = { type: 'pass', dur: 0.32, left: this.rng() < 0.3 }; p.actT = 0;
+    p.heading = Math.atan2(ndx, ndz);
+    this.stats[p.id].passes++;
+    this.emit('pass', { p, t, lofted });
+    if (t.team === this.userTeam && !this.fixedControl) this.pendingSwitch = t;
+  }
+
+  lob(p, t) { this.pass(p, t, true); }
+
+  cross(p) {
+    const d = this.dir(p.team);
+    const mates = this.players.filter((q) => q.team === p.team && q !== p && !q.isGK && q.x * d > 30);
+    const t = mates.sort((a, b) => Math.abs(a.z) - Math.abs(b.z))[0];
+    if (t) this.pass(p, t, true);
+    else { const tgt = { x: (HALF_W - 9) * d, z: 0, vx: 0, vz: 0, team: p.team }; this.pass(p, tgt, true); this.ball.passTarget = null; }
+  }
+
+  shoot(p, power = 0.7, aim = null, isUser = false, chip = false) {
+    const b = this.ball;
+    const d = this.dir(p.team);
+    const gx = HALF_W * d;
+    power = clamp(power, 0.15, 1);
+    let tz, ty;
+    if (aim) {
+      // הקרנת כיוון העכבר/ג׳ויסטיק אל קו השער
+      let dx = aim.x - p.x, dz = aim.z - p.z;
+      if (dx * d <= 0.5) { dx = d; }
+      const t = (gx - p.x) / dx;
+      tz = p.z + dz * t;
+      tz = clamp(tz, -GOAL_HALF - 3, GOAL_HALF + 3);
+    } else {
+      const acc = p.team === this.userTeam ? 0.74 : this.diff.shotAcc;
+      const side = this.rng() < 0.5 ? -1 : 1;
+      tz = side * (GOAL_HALF - 1.0 - this.rng() * 3.0) + (this.rng() - 0.5) * (1 - acc) * 24;
+      this._aiAcc = acc;
+    }
+    const sho = this.stat(p, 1) / 100;
+    const noise = (1 - sho) * (isUser ? 2.2 : 3.2) * (this.rng() - 0.5) * 2;
+    tz += noise;
+    ty = chip ? 2.6 : 0.6 + power * 2.2 + (this.rng() - 0.3) * (1 - sho) * 2.5 + (aim ? 0 : (this.rng() - 0.4) * (1 - (this._aiAcc || 0.7)) * 5);
+    if (power > 0.93) ty += 1.4 + this.rng() * 1.6;
+    const speed = chip ? 15 : (16 + power * 22) * (this.hasStyle(p, 'power') ? 1.08 : 1);
+    const dx = gx - p.x, dz = tz - p.z; const dist = len(dx, dz);
+    const tt = dist / speed;
+    const finesse = this.hasStyle(p, 'finesse') && !chip;
+    let spin = 0, offZ = 0;
+    if (finesse) { spin = (tz > p.z ? -1 : 1) * 1.4; offZ = -spin * 0.45 * speed * 0.06 * tt * tt * 0.5 * 10; }
+    const nz = dz + offZ; const nl = len(dx, nz);
+    this.release(p);
+    b.x = p.x + (dx / nl) * 0.6; b.z = p.z + (nz / nl) * 0.6; b.y = BALL_R + 0.05;
+    b.vx = (dx / nl) * speed; b.vz = (nz / nl) * speed;
+    b.vy = (ty - BALL_R) / tt + 0.5 * G * tt;
+    b.vy = Math.min(b.vy, chip ? 14 : 11);
+    b.spin = spin;
+    b.passTarget = null;
+    b.shot = { by: p, team: p.team, t: this.clock, speed };
+    p.act = { type: 'kick', dur: 0.42, left: this.rng() < 0.25 }; p.actT = 0;
+    p.heading = Math.atan2(dx, dz);
+    this.stats[p.id].shots++;
+    this.emit('shot', { p, power });
+    this.planSave(p.team === 0 ? 1 : 0);
+  }
+
+  tryHeader(p, isUser) {
+    const b = this.ball;
+    if (b.owner || p.kickCd > 0) return;
+    const d = len(p.x - b.x, p.z - b.z);
+    if (isUser && d > 3.2) { p.act = { type: 'header', dur: 0.55, h: 0.6 }; p.actT = 0; p.kickCd = 0.6; return; }
+    if (d > 1.6 || b.y < 1.5 || b.y > 3.6) return;
+    if (!isUser && this.rng() > 0.35) return;
+    const dirT = this.dir(p.team);
+    const attacking = p.x * dirT > 38 && Math.abs(p.z) < 18;
+    const bicycle = isUser && b.y > 2.4 && this.rng() < 0.5;
+    p.act = { type: bicycle ? 'bicycle' : 'header', dur: 0.6, h: 1 }; p.actT = 0;
+    if (attacking) {
+      this.shoot(p, bicycle ? 0.85 : 0.6, isUser ? { x: HALF_W * dirT, z: (this.rng() - 0.5) * 7 } : null, isUser);
+      b.vy = Math.min(b.vy, bicycle ? 4 : 2.5);
+      this.emit(bicycle ? 'bicycle' : 'header', { p });
+    } else {
+      const t = this.bestPass(p, 0.1) || this.nearestMate(p);
+      this.release(p);
+      const tx = t ? t.x : p.x + dirT * 20, tz = t ? t.z : p.z;
+      const dx = tx - b.x, dz = tz - b.z; const l = len(dx, dz) || 1;
+      b.vx = (dx / l) * 15; b.vz = (dz / l) * 15; b.vy = 5; b.passTarget = t; b.shot = null;
+      this.emit('header', { p });
+    }
+  }
+
+  // ---------- שוער ----------
+  planSave(gkTeam) {
+    const gk = this.players.find((p) => p.team === gkTeam && p.isGK);
+    const b = this.ball;
+    const gx = -HALF_W * this.dir(gkTeam);
+    if (!gk || Math.sign(b.vx) !== Math.sign(gx)) return;
+    const tc = (gx - b.x) / b.vx;
+    if (tc <= 0) return;
+    const zc = b.z + b.vz * tc;
+    const yc = b.y + b.vy * tc - 0.5 * G * tc * tc;
+    const onTarget = Math.abs(zc) < GOAL_HALF && yc < GOAL_H && yc > -1;
+    if (onTarget && b.shot) this.stats[b.shot.by.id].onTarget++;
+    if (!onTarget) { gk.dive = null; b.shot && (b.shot.onTarget = false); return; }
+    b.shot.onTarget = true;
+    const isUserGK = gkTeam === this.userTeam;
+    const reach = (isUserGK ? 3.55 : this.diff.gkReach) * (this.hasStyle(gk, 'footwork') ? 1.08 : 1);
+    const gks = isUserGK ? 10.6 : this.diff.gkSpeed;
+    const lateral = Math.abs(zc - gk.z);
+    const canReach = lateral <= reach + gks * tc * 0.4;
+    let pSave = (isUserGK ? 0.7 : this.diff.gkSave) * (0.97 + (gk.data.ovr - 75) / 80);
+    pSave *= 1 - clamp((b.shot.speed - 24) / 60, 0, 0.3);
+    pSave *= 1 - clamp(lateral / (reach * 3.6), 0, 0.45);
+    if (yc > GOAL_H - 0.6 && lateral > 3) pSave *= 0.6;
+    const success = canReach && this.rng() < pSave;
+    gk.dive = { z: clamp(zc, -GOAL_HALF, GOAL_HALF), y: yc, t: tc, success, started: false, dir: Math.sign(zc - gk.z) || 1, lateral };
+  }
+
+  aiKeeper(p, dt) {
+    const b = this.ball;
+    const d = this.dir(p.team);
+    const lineX = -HALF_W * d + d * 1.3;
+    if (b.owner === p) {
+      p.holdT += dt;
+      p.tvx = p.tvz = 0;
+      if (p.holdT > 1.1 && this.state === 'play') {
+        p.holdT = 0;
+        const t = this.bestPass(p, -1) || this.nearestMate(p);
+        p.act = { type: 'throw', dur: 0.4 }; p.actT = 0;
+        this.pass(p, t, len(t.x - p.x, t.z - p.z) > 28);
+      }
+      return;
+    }
+    p.holdT = 0;
+    if (p.dive) {
+      const dv = p.dive;
+      dv.t -= dt;
+      if (!dv.started && dv.t < 0.42) {
+        dv.started = true;
+        if (dv.lateral > 1.2) { p.act = { type: 'dive', dur: 0.9, dir: -dv.dir * d, h: clamp(dv.y * 0.35, 0.2, 0.9) }; p.actT = 0; }
+        else { p.act = { type: 'catch', dur: 0.6 }; p.actT = 0; }
+      }
+      if (dv.started) {
+        const goalZ = dv.success ? dv.z : dv.z - dv.dir * (1.0 + this.rng() * 0.3);
+        const sp = (p.team === this.userTeam ? 10.6 : this.diff.gkSpeed) * 1.4;
+        const dz = goalZ - p.z;
+        p.tvz = clamp(dz * 8, -sp, sp); p.tvx = (lineX - p.x) * 4;
+      } else this.moveTo(p, lineX, clamp(b.z * 0.4, -GOAL_HALF + 1, GOAL_HALF - 1), dt, 1);
+      // מגע עם הכדור
+      if (dv.success && Math.abs(b.x - p.x) < 1.4 && Math.abs(b.z - p.z) < 1.8 && b.y < 3.6 && !b.owner) {
+        this.keeperSave(p, dv);
+      }
+      if (dv.t < -0.6) p.dive = null;
+      return;
+    }
+    // יציאה לכדור חופשי ברחבה
+    const inBox = b.x * d < -HALF_W + 18 && Math.abs(b.z) < 18;
+    if (!b.owner && inBox && (!b.passTarget || b.passTarget.team !== p.team) && len(b.x - p.x, b.z - p.z) < 12 && b.y < 2.6) {
+      this.moveTo(p, b.x, b.z, dt, 1.1, true);
+      if (len(b.x - p.x, b.z - p.z) < 1.4) { b.owner = p; b.lastTeam = p.team; Object.assign(b, { vx: 0, vy: 0, vz: 0, passTarget: null, shot: null }); this.emit('claim', { p }); }
+      return;
+    }
+    // מעקב אחרי הכדור על קו השער
+    const advance = b.owner && b.owner.team !== p.team ? clamp(10 - len(b.x - lineX, b.z) * 0.12, 0, 6) : 0;
+    const tz = clamp(b.z * 0.32, -GOAL_HALF + 0.8, GOAL_HALF - 0.8);
+    this.moveTo(p, lineX + d * advance, tz, dt, 0.9);
+  }
+
+  keeperSave(p, dv) {
+    const b = this.ball;
+    const catchIt = b.shot && b.shot.speed < 27 && this.rng() < 0.62;
+    if (catchIt) {
+      b.owner = p; b.lastTeam = p.team; Object.assign(b, { vx: 0, vy: 0, vz: 0, spin: 0 });
+      this.emit('save', { p, caught: true });
+    } else {
+      const d = this.dir(p.team);
+      b.vx = Math.abs(b.vx) * 0.35 * d + d * 3; b.vz = (this.rng() - 0.5) * 18 + Math.sign(b.z || 1) * 6; b.vy = 4 + this.rng() * 4;
+      b.lastTeam = p.team; b.noTouch = p; b.noTouchT = 0.4;
+      this.emit('save', { p, caught: false });
+    }
+    if (b.shot) this.stats[p.id].saves++;
+    b.shot = null; b.passTarget = null;
+    p.dive = null;
+  }
+
+  // ---------- תנועה ----------
+  integratePlayers(dt) {
+    for (const p of this.players) {
+      if (p.tvx === undefined) { p.tvx = 0; p.tvz = 0; }
+      const accel = p.act && p.act.type === 'slide' ? 1.6 : p.isGK && p.dive ? 16 : 7.5;
+      const k = Math.min(1, dt * accel);
+      p.vx += (p.tvx - p.vx) * k; p.vz += (p.tvz - p.vz) * k;
+      if (p.act && p.act.type === 'slide') { p.vx *= Math.pow(0.2, dt); p.vz *= Math.pow(0.2, dt); this.slideContact(p); }
+      p.x += p.vx * dt; p.z += p.vz * dt;
+      p.x = clamp(p.x, -HALF_W - 6, HALF_W + 6); p.z = clamp(p.z, -HALF_D - 4, HALF_D + 4);
+      const sp = len(p.vx, p.vz);
+      p.speed = sp;
+      if (sp > 0.6 && !(p.act && /slide|dive/.test(p.act.type))) {
+        const h = Math.atan2(p.vx, p.vz);
+        let dh = h - p.heading; while (dh > Math.PI) dh -= 2 * Math.PI; while (dh < -Math.PI) dh += 2 * Math.PI;
+        p.turn = dh / Math.max(dt, 1e-3) * 0.05;
+        p.heading += dh * Math.min(1, dt * 11);
+      } else p.turn *= 0.8;
+      if (!p.sprinting) p.stamina = Math.min(100, p.stamina + dt * 0.35);
+    }
+    // הפרדה בין שחקנים
+    for (let i = 0; i < this.players.length; i++) for (let j = i + 1; j < this.players.length; j++) {
+      const a = this.players[i], c = this.players[j];
+      const dx = c.x - a.x, dz = c.z - a.z; const d = len(dx, dz);
+      if (d < 0.95 && d > 0.001) { const push = (0.95 - d) * 0.5; a.x -= (dx / d) * push; a.z -= (dz / d) * push; c.x += (dx / d) * push; c.z += (dz / d) * push; }
+    }
+  }
+
+  slideContact(p) {
+    const b = this.ball;
+    if (b.y > 1.2) return;
+    const d = len(b.x - p.x, b.z - p.z);
+    if (d > 1.5) return;
+    if (b.owner && b.owner.team !== p.team) {
+      const carrier = b.owner;
+      if (this.rng() < (p.team === this.userTeam ? 0.82 : this.diff.tackle)) {
+        carrier.stun = 0.9; carrier.act = { type: 'stumble', dur: 0.6 }; carrier.actT = 0;
+        b.owner = null; b.lastTeam = p.team;
+        b.vx = p.vx * 0.8 + (this.rng() - 0.5) * 3; b.vz = p.vz * 0.8 + (this.rng() - 0.5) * 3; b.vy = 1;
+        b.noTouch = carrier; b.noTouchT = 0.6;
+        this.stats[p.id].tackles++;
+        this.emit('tackle', { p, from: carrier, slide: true });
+      }
+    } else if (!b.owner) {
+      b.vx = p.vx * 1.1; b.vz = p.vz * 1.1; b.vy = 0.5; b.lastTeam = p.team; b.noTouch = p; b.noTouchT = 0.3;
+    }
+  }
+
+  // ---------- כדור ----------
+  updateBall(dt) {
+    const b = this.ball;
+    if (b.noTouchT > 0) { b.noTouchT -= dt; if (b.noTouchT <= 0) b.noTouch = null; }
+    if (b.owner) {
+      const p = b.owner;
+      const touch = p.isGK ? 0 : 0.85 + (p.sprinting ? 0.5 : 0) + Math.abs(Math.sin(this.clock * 9 + p.id)) * 0.25 * Math.min(1, p.speed / 6);
+      const hx = Math.sin(p.heading), hz = Math.cos(p.heading);
+      const tx = p.x + hx * touch, tz = p.z + hz * touch;
+      const ty = p.isGK ? 1.3 : BALL_R;
+      const k = Math.min(1, dt * 18);
+      b.vx = (tx - b.x) / Math.max(dt, 1e-3) * k; b.vz = (tz - b.z) / Math.max(dt, 1e-3) * k;
+      b.x += (tx - b.x) * k; b.z += (tz - b.z) * k; b.y += (ty - b.y) * k; b.vy = 0;
+      b.rot += p.speed * dt / BALL_R;
+      this.checkBounds(dt);
+      return;
+    }
+    const sub = 3;
+    const h = dt / sub;
+    for (let s = 0; s < sub; s++) {
+      if (b.y > BALL_R + 0.01 || b.vy > 0) b.vy -= G * h;
+      // אפקט מגנוס
+      if (b.spin) {
+        const sp = len(b.vx, b.vz) || 1;
+        const ax = -b.vz / sp * b.spin * sp * 0.06, az = b.vx / sp * b.spin * sp * 0.06;
+        b.vx += ax * h; b.vz += az * h;
+        b.spin *= Math.pow(0.6, h);
+      }
+      const px = b.x;
+      b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h;
+      if (b.y < BALL_R) {
+        b.y = BALL_R;
+        if (b.vy < -1.6) { b.vy *= BOUNCE; this.emit('bounce'); } else b.vy = 0;
+        const f = Math.pow(FRICTION, h * 8);
+        b.vx *= f; b.vz *= f;
+      } else { const f = Math.pow(0.995, h * 60); b.vx *= f; b.vz *= f; }
+      if (this.collideGoal(px)) break;
+    }
+    b.rot += len(b.vx, b.vz) * dt / BALL_R;
+    if (len(b.vx, b.vz) < 0.05 && b.y <= BALL_R + 0.01) { b.vx = b.vz = 0; }
+    if (this.state === 'goal' || this.state === 'end' || this.state === 'halftime') return;
+    this.checkBounds(dt);
+    this.checkPossession();
+  }
+
+  collideGoal(prevX) {
+    const b = this.ball;
+    const r = BALL_R, pr = 0.11;
+    for (const s of [-1, 1]) {
+      const gx = s * HALF_W;
+      // עמודים
+      for (const pz of [-GOAL_HALF, GOAL_HALF]) {
+        const dx = b.x - gx, dz = b.z - pz; const d = len(dx, dz);
+        if (d < r + pr && b.y < GOAL_H + r) {
+          const nx = dx / d, nz = dz / d; const vn = b.vx * nx + b.vz * nz;
+          if (vn < 0) { b.vx -= 1.75 * vn * nx; b.vz -= 1.75 * vn * nz; b.x = gx + nx * (r + pr + 0.01); b.z = pz + nz * (r + pr + 0.01); this.onPost(s); }
+        }
+      }
+      // משקוף
+      if (Math.abs(b.z) < GOAL_HALF && Math.abs(b.x - gx) < r + pr) {
+        const dy = b.y - GOAL_H, dx = b.x - gx; const d = len(dx, dy);
+        if (d < r + pr) { const ny = dy / d, nx = dx / d; const vn = b.vx * nx + b.vy * ny; if (vn < 0) { b.vx -= 1.7 * vn * nx; b.vy -= 1.7 * vn * ny; this.onPost(s); } }
+      }
+      // בתוך הרשת
+      const inside = Math.abs(b.z) < GOAL_HALF - 0.05 && b.y < GOAL_H - 0.05;
+      if (inside && (b.x - gx) * s > 0 && (prevX - gx) * s <= 0.02 && this.state !== 'goal') {
+        this.scoreGoal(s);
+        return true;
+      }
+      if (this.state === 'goal' && (b.x - gx) * s > 0 && inside) {
+        const back = gx + s * (NET_DEPTH - r);
+        if ((b.x - back) * s > 0) { b.x = back; b.vx *= -0.2; }
+        if (Math.abs(b.z) > GOAL_HALF - r) { b.z = Math.sign(b.z) * (GOAL_HALF - r); b.vz *= -0.2; }
+        if (b.y > GOAL_H - r) { b.y = GOAL_H - r; b.vy *= -0.2; }
+        b.vx *= 0.96; b.vz *= 0.96;
+      }
+    }
+    return false;
+  }
+
+  onPost(s) {
+    const b = this.ball;
+    if (b.shot) { this.emit('post', { team: b.shot.team }); b.shot = null; }
+    const gk = this.players.find((p) => p.isGK && this.dir(p.team) === -s);
+    if (gk) gk.dive = null;
+  }
+
+  scoreGoal(side) {
+    // side: באיזה קצה הכדור נכנס. הקבוצה שתוקפת לכיוון הזה מקבלת שער
+    const team = side === 1 ? 0 : 1;
+    this.score[team]++;
+    const b = this.ball;
+    const scorer = b.lastKicker && b.lastKicker.team === team ? b.lastKicker : this.players.filter((p) => p.team === team && !p.isGK).sort((a, c) => len(a.x - b.x, a.z - b.z) - len(c.x - b.x, c.z - b.z))[0];
+    const own = b.lastKicker && b.lastKicker.team !== team;
+    if (!own && scorer) this.stats[scorer.id].goals++;
+    const passer = b.lastPasser && b.lastPasser.team === team && b.lastPasser !== scorer && this.clock - (b.lastPassT || -99) < 8 ? b.lastPasser : null;
+    if (passer && !own) this.stats[passer.id].assists++;
+    this.goalInfo = { team, scorer, passer, own, side, z: b.z, y: b.y };
+    this.state = 'goal'; this.stateT = 0;
+    b.shot = null; b.passTarget = null;
+    for (const p of this.players) { p.dive = null; p.celebrate = null; }
+    if (scorer) {
+      const cornerZ = Math.sign(scorer.z || 1) * (HALF_D - 3);
+      scorer.celebrate = { tx: side * (HALF_W - 6), tz: cornerZ, phase: 'run' };
+    }
+    this.emit('goal', this.goalInfo);
+  }
+
+  updateCelebration(dt) {
+    const gi = this.goalInfo;
+    for (const p of this.players) {
+      if (p.celebrate) {
+        const c = p.celebrate;
+        const d = len(c.tx - p.x, c.tz - p.z);
+        if (c.phase === 'run' && d > 1.5) this.moveTo(p, c.tx, c.tz, dt, 1, true);
+        else { c.phase = 'pose'; p.tvx = p.tvz = 0; p.heading = Math.atan2(-p.x * 0.2, -p.z) ; }
+      } else if (gi && p.team === gi.team && gi.scorer && !p.isGK) {
+        const s = gi.scorer;
+        const d = len(s.x - p.x, s.z - p.z);
+        if (d > 2.6) this.moveTo(p, s.x, s.z, dt, 0.8, false); else { p.tvx = p.tvz = 0; p.emote = 'cheer'; }
+      } else {
+        p.tvx = p.vx * 0.5; p.tvz = p.vz * 0.5;
+        if (gi && p.team !== gi.team) p.emote = p.isGK ? 'hands-hips' : this.rng() < 0.5 ? 'headInHands' : 'hands-hips';
+      }
+    }
+  }
+
+  checkBounds() {
+    const b = this.ball;
+    if (this.state !== 'play') return;
+    if (Math.abs(b.z) > HALF_D + BALL_R) {
+      const team = b.lastTeam === 0 ? 1 : 0;
+      this.emit('out', { kind: 'throw' });
+      this.beginRestart('throw', team, clamp(b.x, -HALF_W + 2, HALF_W - 2), Math.sign(b.z) * (HALF_D - 0.3));
+      return;
+    }
+    if (Math.abs(b.x) > HALF_W + BALL_R) {
+      const s = Math.sign(b.x);
+      const defending = s === 1 ? 1 : 0; // הקבוצה שהשער שלה בקצה הזה
+      const attacking = 1 - defending;
+      if (b.lastTeam === defending) {
+        this.emit('out', { kind: 'corner' });
+        this.beginRestart('corner', attacking, s * (HALF_W - 0.5), Math.sign(b.z || 1) * (HALF_D - 0.5));
+      } else {
+        this.emit('out', { kind: 'goalkick' });
+        this.beginRestart('goalkick', defending, s * (HALF_W - 6), 0);
+      }
+    }
+  }
+
+  checkPossession() {
+    const b = this.ball;
+    if (b.owner || b.y > 1.5) return;
+    const bs = len(b.vx, b.vz);
+    let best = null, bd = 1e9;
+    for (const p of this.players) {
+      if (p === b.noTouch || p.stun > 0) continue;
+      if (p.isGK && p.dive) continue;
+      const d = len(p.x - b.x, p.z - b.z);
+      const r = p.isGK ? 1.4 : CONTROL_R;
+      if (d < r && d < bd) { best = p; bd = d; }
+    }
+    if (!best) return;
+    // כדור מהיר: חסימה או שליטה חלקית
+    if (b.shot && bs > 20 && !best.isGK) {
+      if (this.rng() < 0.55) {
+        b.vx *= -0.3 + (this.rng() - 0.5) * 0.4; b.vz = b.vz * 0.4 + (this.rng() - 0.5) * 10; b.vy = 2 + this.rng() * 3;
+        b.noTouch = best; b.noTouchT = 0.35; b.lastTeam = best.team; b.shot = null;
+        this.emit('block', { p: best });
+        return;
+      }
+    }
+    if (b.passTarget && b.passTarget !== best && best.team !== b.lastTeam && bs > 18 && this.rng() < 0.4) return;
+    const prevTeam = b.lastTeam;
+    b.owner = best; b.lastTeam = best.team; b.passTarget = null; b.shot = null; b.spin = 0;
+    if (best.team !== prevTeam) this.emit('intercept', { p: best });
+    if (best.team === this.userTeam && !this.fixedControl) this.setControlled(best);
+  }
+
+  // ---------- חילופים ----------
+  substitute(slotIdx, benchData) {
+    const p = this.players.find((q) => q.team === this.userTeam && q.slot === slotIdx);
+    if (!p || this.subsUsed >= 5) return null;
+    const old = p.data;
+    p.data = benchData; p.pos = benchData.pos === 'GK' ? 'GK' : p.pos; p.isGK = p.slot === 0;
+    p.stamina = benchData.stamina ?? 100;
+    this.subsUsed++;
+    this.emit('sub', { p, old });
+    return old;
+  }
+
+  userTeamStats() {
+    const s = { goals: 0, assists: 0 };
+    return s;
+  }
+}

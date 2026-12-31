@@ -1,0 +1,1035 @@
+// מנוע המשחק התלת-ממדי: רינדור, מצלמות שידור, קלט מחשב/מגע, HUD, רדאר, חגיגות והילוך חוזר.
+import * as THREE from 'three';
+import { buildStadium } from './scene.js';
+import { HALF_W, HALF_D, BALL_R, GOAL_H } from './dims.js';
+import { PlayerModel, beardFor } from './player3d.js';
+
+// מצלמות: [גובה, מרחק]
+const CAMS = { far: [31, 42, 0.12, 0.55], broadcast: [21, 29, 0.55, 0.78], close: [15, 21, 0.7, 0.88] };
+// הכדור מוצג קטן יותר מרדיוס הפיזיקה כדי שייראה טבעי ליד השחקנים
+const VIS_R = 0.3;
+import { Sim } from './sim.js';
+import { lineupPlayers } from '../data.js';
+import { escapeHtml } from '../util.js';
+import { sfx, speak, line, startCrowd, stopCrowd, crowdLevel, unlock, playAnthem, stopAnthem, anthemTimeline } from '../audio.js';
+
+const CELEBS = [['cel_siu', 'סיווו', '1'], ['cel_slide', 'גלישה', '2'], ['cel_jump', 'קפיצה', '3'], ['cel_heart', 'לב לקהל', '4'], ['cel_dance', 'ריקוד', '5']];
+
+function ballTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#f8fafc'; g.fillRect(0, 0, 256, 128);
+  g.fillStyle = '#0f172a';
+  const pts = [[30, 30], [95, 64], [160, 28], [225, 64], [60, 100], [190, 104], [128, 120], [0, 64], [256, 64]];
+  for (const [x, y] of pts) { g.beginPath(); for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2 - Math.PI / 2; g.lineTo(x + Math.cos(a) * 13, y + Math.sin(a) * 13); } g.closePath(); g.fill(); }
+  g.strokeStyle = '#94a3b8'; g.lineWidth = 1.5;
+  for (let i = 0; i < 8; i++) { g.beginPath(); g.moveTo(i * 32, 0); g.lineTo(i * 32 + 16, 128); g.stroke(); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+export function startMatch(opts) {
+  const g = new Game(opts);
+  window.__fcGame = g; // לבדיקות
+  g.init();
+  return g;
+}
+
+class Game {
+  constructor({ root, career, fixture, kits, trial, settings, difficulty, onEnd }) {
+    Object.assign(this, { root, career, fixture, kits, trial, settings, difficulty, onEnd });
+    this.mobile = settings.controlMode === 'mobile';
+    this.low = settings.quality === 'low' || (settings.quality === 'auto' && this.mobile);
+    this.commentaryOn = settings.commentary && career.commentary !== false;
+    this.t = 0; this.phase = 'intro'; this.phaseT = 0;
+    this.keys = new Set();
+    this.input = { mx: 0, mz: 0, sprint: false, kickHeld: false, kickPressed: false, kickReleased: false, kickCharge: 0, passPressed: false, skillPressed: false, heightPressed: false, switchPressed: false, aim: null };
+    this.kickStart = 0;
+    this.joy = { x: 0, y: 0, active: false };
+    this.replayBuf = [];
+    this.shake = 0;
+    this.excite = 0.3;
+    this.paused = false;
+    this.ended = false;
+    this.celebChoice = null;
+    this.lastComment = '';
+    this.destroyed = false;
+  }
+
+  // ---------------- אתחול ----------------
+  init() {
+    const career = this.career;
+    const myClub = career.clubs[career.club];
+    const opp = career.clubs[this.fixture.opponent];
+    this.myClub = myClub; this.opp = opp;
+    const copy = (p) => ({ ...p, stats: p.stats.slice(), styles: (p.styles || []).slice() });
+    const myXI = lineupPlayers(myClub).map(copy);
+    this.bench = myClub.players.filter((p) => !myClub.lineup.includes(p.id)).map(copy);
+    if (career.mode === 'player' && this.trial) {
+      // משחק מבחן: השחקן משתתף במקום שחקן באותה עמדה
+      const me = myClub.players.find((p) => p.id === career.userPlayerId);
+      if (me && !myXI.some((p) => p.id === me.id)) {
+        let idx = myXI.findIndex((p) => p.pos === me.pos); if (idx < 0) idx = 9;
+        myXI[idx] = copy(me);
+      }
+    }
+    let oppXI = lineupPlayers(opp).map(copy);
+    if (this.trial) oppXI = oppXI.map((p) => ({ ...p, ovr: p.ovr - 6, stats: p.stats.map((s) => s - 6) }));
+    this.oppName = this.trial ? `המילואים של ${opp.name}` : opp.name;
+    const userIdx = 9;
+    this.sim = new Sim({
+      teams: [{ players: myXI, name: myClub.name }, { players: oppXI, name: opp.name }],
+      diff: this.difficulty, mode: career.mode, userIdx,
+      onEvent: (t, d) => this.onEvent(t, d),
+    });
+    this.buildDom();
+    try { this.buildScene(); } catch (e) { this.fail(e); return; }
+    this.bindInput();
+    unlock();
+    startCrowd();
+    if (this.settings.ceremony !== false && !this.trial) { this.phase = 'ceremony'; this.setupCeremony(); }
+    else { this.comment(line('intro'), true); sfx('roar'); }
+    this.last = performance.now();
+    this.loop = this.loop.bind(this);
+    requestAnimationFrame(this.loop);
+  }
+
+  fail(e) {
+    console.error(e);
+    this.root.innerHTML = '<div class="loading" style="flex-direction:column;gap:12px;text-align:center;padding:20px">⚠️ המכשיר לא תומך בגרפיקה תלת-ממדית (WebGL).<br><button class="btn btn-primary" id="fail-back">חזרה</button></div>';
+    this.root.querySelector('#fail-back').onclick = () => this.finish({ aborted: true });
+  }
+
+  buildDom() {
+    const r = this.root;
+    const home = this.fixture.home;
+    const mine = this.kits.mine, theirs = this.kits.theirs;
+    const L = home ? { code: this.myClub.code, c: mine.shirt } : { code: this.opp.code, c: theirs.shirt };
+    const R = home ? { code: this.opp.code, c: theirs.shirt } : { code: this.myClub.code, c: mine.shirt };
+    r.innerHTML = `
+      <canvas class="gl"></canvas>
+      <div class="hud">
+        <div class="scoreboard"><div class="sb-team"><span class="kit" style="background:${L.c}"></span>${escapeHtml(L.code)}</div><div class="sb-score" id="sb-score">0 - 0</div><div class="sb-team">${escapeHtml(R.code)}<span class="kit" style="background:${R.c}"></span></div><div class="sb-clock" id="sb-clock">0'</div><div class="sb-comp">${escapeHtml(this.trial ? 'משחק מבחן' : this.fixture.compLabel)}</div></div>
+        <div class="hud-btns"><button class="hud-btn" id="btn-pause" aria-label="השהה">⏸</button>${this.career.mode === 'manager' ? '<button class="hud-btn" id="btn-tactics" aria-label="טקטיקה">☰</button>' : ''}</div>
+        <div class="commentary" id="commentary" style="opacity:0"></div>
+        <canvas class="radar" id="radar" width="164" height="102"></canvas>
+        <div class="power-meter" id="power"><i></i></div>
+        <div class="stamina-hud" id="stam"><span id="stam-name"></span><div class="meter"><i></i></div></div>
+        ${this.mobile ? '' : `<div class="hint-keys">תנועה: <b>WASD</b> • ספרינט: <b>Shift</b><br>בעיטה/גליץ׳: <b>קליק שמאלי / J</b> • מסירה: <b>קליק ימני / K</b><br>סקיל: <b>רווח</b> • גובה/נגיחה: <b>F / E</b> • השהה: <b>Esc</b><br>🎮 שלט משחק: <b>A</b> מסירה • <b>B</b> בעיטה • <b>X</b> סקיל • <b>Y</b> גובה • <b>RT</b> ספרינט</div>`}
+        <div id="overlay-slot"></div>
+      </div>
+      ${this.mobile ? `<div class="touch-ui ${this.settings.joystickSide === 'right' ? 'right' : ''} ${this.settings.touchSize === 'large' ? 'large' : ''}" id="touch">
+        <div class="joy" id="joy"><div class="knob" id="knob"></div></div>
+        <div class="tbtns"><button class="tbtn height" data-b="height">גובה</button><button class="tbtn skill" data-b="skill">סקיל</button><button class="tbtn sprint" data-b="sprint">ספרינט</button><span></span><button class="tbtn pass" data-b="pass">מסירה</button><button class="tbtn kick" data-b="kick">בעיטה</button></div>
+      </div>` : ''}`;
+    this.canvas = r.querySelector('canvas.gl');
+    this.el = {
+      score: r.querySelector('#sb-score'), clock: r.querySelector('#sb-clock'), comm: r.querySelector('#commentary'),
+      radar: r.querySelector('#radar'), power: r.querySelector('#power'), powerI: r.querySelector('#power i'),
+      stam: r.querySelector('#stam'), stamName: r.querySelector('#stam-name'), stamI: r.querySelector('#stam .meter i'), slot: r.querySelector('#overlay-slot'),
+    };
+    this.radarCtx = this.el.radar.getContext('2d');
+    r.querySelector('#btn-pause').addEventListener('click', () => this.togglePause());
+    const tb = r.querySelector('#btn-tactics'); if (tb) tb.addEventListener('click', () => this.openTactics());
+  }
+
+  buildScene() {
+    const renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: !this.low, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.low ? 1.25 : 1.75));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 0.95;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer = renderer;
+    const scene = new THREE.Scene();
+    this.scene = scene;
+    this.camera = new THREE.PerspectiveCamera(40, 1, 0.5, 900);
+    this.stadium = buildStadium(scene, { quality: this.low ? 'low' : 'high', homeColor: this.kits.mine.shirt, awayColor: this.kits.theirs.shirt, renderer });
+    // כדור
+    this.ballMesh = new THREE.Mesh(new THREE.SphereGeometry(VIS_R, 24, 16), new THREE.MeshStandardMaterial({ map: ballTexture(), roughness: 0.45 }));
+    this.ballMesh.castShadow = true;
+    scene.add(this.ballMesh);
+    const bs = new THREE.Mesh(new THREE.CircleGeometry(VIS_R * 1.15, 16), new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.3, depthWrite: false }));
+    bs.rotation.x = -Math.PI / 2; scene.add(bs); this.ballShadow = bs;
+    // חץ כיוון
+    const arrow = new THREE.Group();
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 1, 8), new THREE.MeshBasicMaterial({ color: '#facc15', toneMapped: false }));
+    shaft.rotation.x = Math.PI / 2; shaft.position.z = 0.5; arrow.add(shaft);
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.7, 12), new THREE.MeshBasicMaterial({ color: '#22c55e', toneMapped: false }));
+    head.rotation.x = Math.PI / 2; arrow.add(head);
+    arrow.position.y = 0.12; arrow.visible = false;
+    this.arrow = { group: arrow, shaft, head };
+    scene.add(arrow);
+    // שחקנים
+    const ringColor = this.fixture.home ? '#22c55e' : '#facc15';
+    this.ringColor = ringColor;
+    this.models = this.sim.players.map((p) => this.makeModel(p));
+    // ספסלים, מחליפים ומאמנים בצד הרחוק של המגרש
+    this.buildTouchline(scene);
+    this.raycaster = new THREE.Raycaster();
+    this.groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    this.resize();
+    this.onResize = () => this.resize();
+    window.addEventListener('resize', this.onResize);
+  }
+
+  makeModel(p) {
+    const team = p.team;
+    const kit = team === 0 ? this.kits.mine : this.kits.theirs;
+    const isUser = p.data.isUser;
+    const look = this.career.look || {};
+    const gkColor = team === 0 ? '#0284c7' : '#f59e0b';
+    const m = new PlayerModel({
+      shirt: p.isGK ? gkColor : kit.shirt, shorts: p.isGK ? '#0f172a' : kit.shorts, socks: p.isGK ? gkColor : kit.socks || kit.shirt,
+      skin: isUser ? look.skin : p.data.skin, hair: isUser ? look.hair : p.data.hair, hairColor: p.data.hairColor || '#1c1917',
+      boots: isUser ? look.boots : ['#111827', '#f8fafc', '#dc2626', '#facc15', '#0ea5e9', '#a3e635', '#f97316'][p.id % 7], number: p.data.num || p.slot + 1, name: p.data.name || '',
+      pos: p.data.pos, ringColor: this.ringColor || '#22c55e', lowDetail: this.low, beard: isUser ? null : beardFor(p.data.name), gloves: p.isGK ? '#e2e8f0' : null,
+    });
+    this.scene.add(m.group);
+    return m;
+  }
+
+  buildTouchline(scene) {
+    const zB = -HALF_D - 4.6;
+    const dugM = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.6 });
+    const seatM = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.5 });
+    const glassM = new THREE.MeshStandardMaterial({ color: '#bfdbfe', roughness: 0.1, metalness: 0.1, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false });
+    for (const side of [-1, 1]) {
+      const cx = side * 9.5;
+      const base = new THREE.Mesh(new THREE.BoxGeometry(8.4, 0.5, 1.6), dugM); base.position.set(cx, 0.25, zB - 0.2); base.receiveShadow = true; scene.add(base);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(8.4, 2.4, 0.15), dugM); back.position.set(cx, 1.2, zB - 1.05); scene.add(back);
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(8.0, 0.12, 0.6), seatM); seat.position.set(cx, 0.6, zB - 0.25); scene.add(seat);
+      const roof = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 8.4, 18, 1, true, 0, Math.PI), glassM);
+      roof.rotation.z = Math.PI / 2; roof.rotation.y = 0; roof.position.set(cx, 1.15, zB - 0.4); roof.scale.set(1, 1, 0.95); scene.add(roof);
+      // אזור טכני מסומן
+      const area = new THREE.Mesh(new THREE.PlaneGeometry(9, 2.2), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.08, depthWrite: false }));
+      area.rotation.x = -Math.PI / 2; area.position.set(cx, 0.02, zB + 1.7); scene.add(area);
+    }
+    // מחליפים יושבים
+    this.benchModels = [];
+    const oppBench = this.opp.players.filter((p) => !this.opp.lineup.includes(p.id)).slice(0, 7);
+    this.oppBench = oppBench;
+    const mk = (data, team, i) => {
+      const kit = team === 0 ? this.kits.mine : this.kits.theirs;
+      const m = new PlayerModel({ shirt: kit.shirt, shorts: kit.shorts, socks: kit.socks || kit.shirt, skin: data.skin, hair: data.hair, hairColor: data.hairColor, number: data.num || '', pos: data.pos, lowDetail: true });
+      const homeSide = this.fixture.home ? -1 : 1;
+      const side = team === 0 ? homeSide : -homeSide;
+      m.group.position.set(side * 9.5 + (i - 3) * 1.05, 0.12, zB - 0.25);
+      m.seated = true; m.benchTeam = team;
+      scene.add(m.group);
+      return m;
+    };
+    this.makeBenchModels = () => {
+      for (const m of this.benchModels) scene.remove(m.group);
+      this.benchModels = [...this.bench.slice(0, 7).map((d, i) => mk(d, 0, i)), ...oppBench.map((d, i) => mk(d, 1, i))];
+    };
+    this.makeBenchModels();
+    // מאמנים
+    const look = this.career.look || {};
+    const coachOf = (team) => {
+      const userCoach = team === 0 && this.career.mode === 'manager';
+      const m = new PlayerModel({ shirt: team === 0 ? '#111827' : '#1f2937', shorts: '#111827', socks: '#111827', trim: team === 0 ? this.kits.mine.shirt : this.kits.theirs.shirt, skin: userCoach ? look.skin || 'tan' : ['light', 'tan', 'med'][(this.opp.name.length + team) % 3], hair: userCoach ? look.hair || 'short' : 'short', hairColor: team === 0 ? '#1c1917' : '#57534e', boots: '#111827', number: '', pos: 'CM', lowDetail: this.low, beard: team === 1 ? 'stubble' : null });
+      const homeSide = this.fixture.home ? -1 : 1;
+      const side = team === 0 ? homeSide : -homeSide;
+      m.group.position.set(side * 9.5 + side * -3.6, 0, zB + 1.9);
+      scene.add(m.group);
+      m.baseX = m.group.position.x;
+      return m;
+    };
+    this.coach = coachOf(0);
+    this.oppCoach = coachOf(1);
+    this.coachName = this.career.mode === 'manager' ? this.career.name : this.myClub.coach;
+  }
+
+  updateTouchline(dt, idle = false) {
+    const b = this.sim.ball;
+    for (const m of this.benchModels) m.update(dt, { speed: 0, t: this.t + m.seed, seated: true, look: b });
+    for (const c of [this.coach, this.oppCoach]) {
+      if (!c) continue;
+      // המאמן הולך קצת באזור הטכני עם הכדור, מצביע וצועק כשמתקרבים לשער
+      const tx = Math.max(c.baseX - 2.5, Math.min(c.baseX + 2.5, c.baseX + b.x * 0.06));
+      const dx = tx - c.group.position.x;
+      const sp = Math.min(1.4, Math.abs(dx) * 1.5);
+      c.group.position.x += Math.sign(dx) * sp * dt;
+      c.group.rotation.y = Math.atan2(b.x - c.group.position.x, b.z - c.group.position.z);
+      if (!idle && !c.emote && Math.random() < dt * 0.25) { c._e = Math.random() < 0.5 ? 'point' : 'shout'; c._eu = this.t + 1.4; }
+      if (c._eu && this.t > c._eu) c._e = null;
+      const ext = c.emote;
+      c.emote = ext || c._e || 'arms-behind';
+      c.update(dt, { speed: sp > 0.2 ? sp : 0, t: this.t, look: b });
+      c.emote = ext;
+    }
+  }
+
+  // ---------------- טקס פתיחה ----------------
+  setupCeremony() {
+    const sim = this.sim;
+    const tl = anthemTimeline();
+    this.cer = { stage: 'walk', anthemStart: 6.5, anthemDur: tl.duration, lines: tl.lines, lineIdx: -1, from: [], to: [] };
+    const homeLeft = this.fixture.home;
+    sim.players.forEach((p, i) => {
+      const order = p.isGK ? 0 : p.slot + (p.slot === 0 ? 0 : 0);
+      const leftTeam = (p.team === 0) === homeLeft;
+      const k = p.isGK ? 0 : order;
+      const x = leftTeam ? -1.6 - (10 - Math.min(10, k)) * 1.18 : 1.6 + (10 - Math.min(10, k)) * 1.18;
+      this.cer.to[i] = { x, z: 4 };
+      this.cer.from[i] = { x: (leftTeam ? -0.75 : 0.75) + (Math.random() - 0.5) * 0.2, z: 14 + (10 - k) * 1.25, delay: (10 - k) * 0.18 };
+    });
+    const ov = document.createElement('div');
+    ov.className = 'ceremony';
+    ov.innerHTML = `<div class="cer-top"><span class="cer-chip">טקס פתיחה</span><b>${escapeHtml(this.myClub.name)}</b> <span class="muted">נגד</span> <b>${escapeHtml(this.oppName)}</b></div>
+      <div class="cer-lyric" id="cer-lyric" aria-live="polite"></div>
+      <button class="btn btn-ghost btn-sm cer-skip" id="cer-skip">דלג לפתיחה ⏭</button>`;
+    this.el.slot.appendChild(ov);
+    this.cerEl = ov;
+    ov.querySelector('#cer-skip').addEventListener('click', () => this.endCeremony());
+    crowdLevel(0.35);
+  }
+
+  updateCeremony(dt) {
+    const c = this.cer;
+    const T = this.phaseT;
+    const n = this.models.length;
+    for (let i = 0; i < n; i++) {
+      const m = this.models[i];
+      const f = c.from[i], to = c.to[i];
+      const k = Math.max(0, Math.min(1, (T - f.delay) / 5.2));
+      const e = k * k * (3 - 2 * k);
+      const x = f.x + (to.x - f.x) * e, z = f.z + (to.z - f.z) * e;
+      const moving = k > 0 && k < 1;
+      const head = moving ? Math.atan2(to.x - f.x, to.z - f.z) : 0;
+      m.group.position.set(x, 0, z);
+      const cur = m.group.rotation.y;
+      let dh = head - cur; dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+      m.group.rotation.y = cur + dh * Math.min(1, dt * 6);
+      const sp = moving ? (Math.hypot(to.x - f.x, to.z - f.z) / 5.2) * 1.5 * Math.sin(Math.PI * k) + 0.6 : 0;
+      m.emote = c.stage === 'anthem' ? 'anthem' : null;
+      m.update(dt, { speed: sp, t: this.t });
+      m.setControlled(false);
+    }
+    this.updateTouchline(dt, true);
+    if (c.stage === 'walk') {
+      const k = Math.min(1, T / c.anthemStart), e = k * k * (3 - 2 * k);
+      this.camera.position.set(-6 + 6 * e, 11 - 6.5 * e, 34 - 18 * e);
+      this.camera.lookAt(0, 1.2, 6 - 2 * e);
+      if (T >= c.anthemStart) {
+        c.stage = 'anthem'; c.t0 = T;
+        stopCrowd();
+        playAnthem();
+        this.comment('קהל קם על רגליו לשירת ההמנון');
+      }
+    } else if (c.stage === 'anthem') {
+      const a = (T - c.t0) / c.anthemDur;
+      const x = -15 + 30 * Math.min(1, a);
+      this.camera.position.set(x, 1.7, 9.4 - Math.sin(a * Math.PI) * 1.2);
+      this.camera.lookAt(x + 1.5, 1.5, 4);
+      let idx = -1;
+      for (let i = 0; i < c.lines.length; i++) if (T - c.t0 >= c.lines[i].t + 0.25) idx = i;
+      if (idx !== c.lineIdx) { c.lineIdx = idx; const el = this.root.querySelector('#cer-lyric'); if (el) { el.textContent = idx >= 0 ? c.lines[idx].text : ''; el.classList.remove('in'); void el.offsetWidth; el.classList.add('in'); } }
+      if (a >= 1) this.endCeremony();
+    }
+  }
+
+  endCeremony() {
+    if (this.phase !== 'ceremony') return;
+    stopAnthem();
+    startCrowd();
+    sfx('roar');
+    if (this.cerEl) { this.cerEl.remove(); this.cerEl = null; }
+    this.cerLeave = this.models.map((m) => ({ x: m.group.position.x, z: m.group.position.z }));
+    this.phase = 'intro'; this.phaseT = 0;
+    this.comment(line('intro'), true);
+  }
+
+  resize() {
+    const w = this.root.clientWidth || window.innerWidth, h = this.root.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.portrait = w / h < 1;
+    this.camera.fov = this.portrait ? 58 : w / h < 1.5 ? 44 : 38;
+    this.camera.updateProjectionMatrix();
+  }
+
+  // ---------------- קלט ----------------
+  bindInput() {
+    const kd = (e) => {
+      if (this.destroyed) return;
+      const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' ', 'Tab'].includes(e.key)) e.preventDefault();
+      if (e.repeat) return;
+      this.keys.add(k);
+      if (this.phase === 'ceremony' && (k === 'Escape' || k === ' ' || k === 'Enter')) { this.endCeremony(); return; }
+      if (k === 'Escape') { if (this.phase === 'replay') this.skipReplay(); else this.togglePause(); return; }
+      if (this.phase === 'replay') { this.skipReplay(); return; }
+      if (this.celebWindow && /^[1-5]$/.test(k)) { this.chooseCeleb(+k - 1); return; }
+      if (k === 'j' || k === 'ת') this.kickDown();
+      if (k === 'k' || k === 'ל') this.input.passPressed = true;
+      if (k === ' ') this.input.skillPressed = true;
+      if (k === 'f' || k === 'e' || k === 'כ' || k === 'ק') this.input.heightPressed = true;
+      if (k === 'q' || k === '/') this.input.switchPressed = true;
+    };
+    const ku = (e) => {
+      const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      this.keys.delete(k);
+      if (k === 'j' || k === 'ת') this.kickUp();
+    };
+    const md = (e) => {
+      if (e.target !== this.canvas) return;
+      unlock();
+      if (this.phase === 'replay') { this.skipReplay(); return; }
+      if (e.button === 0) this.kickDown();
+      if (e.button === 2) this.input.passPressed = true;
+    };
+    const mu = (e) => { if (e.button === 0) this.kickUp(); };
+    const mm = (e) => {
+      if (this.mobile) return;
+      const rect = this.canvas.getBoundingClientRect();
+      this.mouse = { x: ((e.clientX - rect.left) / rect.width) * 2 - 1, y: -((e.clientY - rect.top) / rect.height) * 2 + 1 };
+    };
+    const cm = (e) => { if (e.target === this.canvas) e.preventDefault(); };
+    const blur = () => { this.keys.clear(); if (this.input.kickHeld) this.kickUp(); };
+    window.addEventListener('keydown', kd); window.addEventListener('keyup', ku);
+    window.addEventListener('mousedown', md); window.addEventListener('mouseup', mu); window.addEventListener('mousemove', mm);
+    window.addEventListener('contextmenu', cm); window.addEventListener('blur', blur);
+    this.unbind = () => {
+      window.removeEventListener('keydown', kd); window.removeEventListener('keyup', ku);
+      window.removeEventListener('mousedown', md); window.removeEventListener('mouseup', mu); window.removeEventListener('mousemove', mm);
+      window.removeEventListener('contextmenu', cm); window.removeEventListener('blur', blur);
+      window.removeEventListener('resize', this.onResize);
+    };
+    if (this.mobile) this.bindTouch();
+  }
+
+  bindTouch() {
+    const joy = this.root.querySelector('#joy'), knob = this.root.querySelector('#knob');
+    let id = null, cx = 0, cy = 0;
+    const R = 55;
+    const move = (x, y) => {
+      let dx = x - cx, dy = y - cy; const l = Math.hypot(dx, dy);
+      if (l > R) { dx *= R / l; dy *= R / l; }
+      knob.style.transform = `translate(${dx}px, ${dy}px)`;
+      this.joy = { x: dx / R, y: dy / R, active: true };
+    };
+    joy.addEventListener('pointerdown', (e) => { e.preventDefault(); unlock(); id = e.pointerId; joy.setPointerCapture(id); const r = joy.getBoundingClientRect(); cx = r.left + r.width / 2; cy = r.top + r.height / 2; move(e.clientX, e.clientY); });
+    joy.addEventListener('pointermove', (e) => { if (e.pointerId === id) move(e.clientX, e.clientY); });
+    const end = (e) => { if (e.pointerId !== id) return; id = null; knob.style.transform = ''; this.joy = { x: 0, y: 0, active: false }; };
+    joy.addEventListener('pointerup', end); joy.addEventListener('pointercancel', end);
+    this.root.querySelectorAll('.tbtn').forEach((b) => {
+      const kind = b.dataset.b;
+      const down = (e) => {
+        e.preventDefault(); unlock();
+        if (this.phase === 'replay') { this.skipReplay(); return; }
+        b.classList.add('down');
+        if (kind === 'kick') this.kickDown();
+        else if (kind === 'pass') this.input.passPressed = true;
+        else if (kind === 'skill') this.input.skillPressed = true;
+        else if (kind === 'height') this.input.heightPressed = true;
+        else if (kind === 'sprint') this.touchSprint = true;
+      };
+      const up = (e) => { e.preventDefault(); b.classList.remove('down'); if (kind === 'kick') this.kickUp(); if (kind === 'sprint') this.touchSprint = false; };
+      b.addEventListener('pointerdown', down);
+      b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('pointerleave', up);
+      b.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
+    });
+  }
+
+  kickDown() {
+    if (this.input.kickHeld) return;
+    this.input.kickHeld = true; this.input.kickPressed = true; this.kickStart = this.t;
+  }
+  kickUp() {
+    if (!this.input.kickHeld) return;
+    this.input.kickHeld = false;
+    this.input.kickCharge = Math.min(1, (this.t - this.kickStart) / 1.0);
+    this.input.kickReleased = true;
+  }
+
+  readInput() {
+    const k = this.keys, inp = this.input;
+    let mx = 0, mz = 0;
+    if (k.has('w') || k.has('ArrowUp') || k.has('\'')) mz -= 1;
+    if (k.has('s') || k.has('ArrowDown') || k.has('ד')) mz += 1;
+    if (k.has('a') || k.has('ArrowLeft') || k.has('ש')) mx -= 1;
+    if (k.has('d') || k.has('ArrowRight') || k.has('ג')) mx += 1;
+    if (this.joy.active) { mx = this.joy.x; mz = this.joy.y; }
+    const pad = this.readPad();
+    if (pad && Math.hypot(pad.x, pad.y) > 0.18) { mx = pad.x; mz = pad.y; }
+    const l = Math.hypot(mx, mz);
+    if (l > 1) { mx /= l; mz /= l; }
+    inp.mx = mx; inp.mz = mz;
+    inp.sprint = k.has('Shift') || !!this.touchSprint || !!(pad && pad.sprint);
+    // כיוון: עכבר במחשב, ג׳ויסטיק בטלפון
+    const c = this.sim.controlled;
+    if (!this.mobile && this.mouse) {
+      this.raycaster.setFromCamera(this.mouse, this.camera);
+      const hit = new THREE.Vector3();
+      if (this.raycaster.ray.intersectPlane(this.groundPlane, hit)) inp.aim = { x: hit.x, z: hit.z };
+    } else if (c) {
+      if (Math.hypot(mx, mz) > 0.2) inp.aim = { x: c.x + mx * 25, z: c.z + mz * 25 };
+      else inp.aim = null;
+    }
+    // בבעיטה בטלפון בלי כיוון: לשער
+    if (inp.kickReleased && c && !inp.aim) inp.aim = { x: HALF_W, z: (Math.random() - 0.5) * 6 };
+    if (inp.kickReleased && this.mobile && c && inp.aim && (inp.aim.x - c.x) < 2) inp.aim = { x: HALF_W, z: inp.aim.z };
+  }
+
+  // שלט משחק (Xbox / PlayStation): A מסירה, B בעיטה (להחזיק לעוצמה), X סקיל, Y גובה, LB החלפה, RT ספרינט, Start השהה
+  readPad() {
+    let pads = [];
+    try { pads = (navigator.getGamepads && navigator.getGamepads()) || []; } catch (e) { pads = []; }
+    const gp = Array.from(pads).find((g) => g && g.connected);
+    if (!gp) return null;
+    const btn = (i) => !!(gp.buttons[i] && (gp.buttons[i].pressed || gp.buttons[i].value > 0.5));
+    const prev = this.padPrev || [];
+    const now = gp.buttons.map((b, i) => btn(i));
+    const down = (i) => now[i] && !prev[i];
+    const up = (i) => !now[i] && prev[i];
+    this.padPrev = now;
+    if (!this.padSeen) { this.padSeen = true; this.comment('🎮 שלט משחק מחובר: A מסירה, B בעיטה, X סקיל, Y גובה'); }
+    if (this.phase === 'ceremony' && (down(0) || down(9))) { this.endCeremony(); return null; }
+    if (this.phase === 'replay' && (down(0) || down(1))) { this.skipReplay(); return null; }
+    if (down(9)) { this.togglePause(); return null; }
+    if (this.celebWindow) { for (const [i, c] of [[0, 0], [1, 1], [2, 2], [3, 3]]) if (down(i)) { this.chooseCeleb(c); return null; } }
+    if (down(1)) this.kickDown();
+    if (up(1)) this.kickUp();
+    if (down(0)) this.input.passPressed = true;
+    if (down(2) || down(5)) this.input.skillPressed = true;
+    if (down(3)) this.input.heightPressed = true;
+    if (down(4)) this.input.switchPressed = true;
+    let x = gp.axes[0] || 0, y = gp.axes[1] || 0;
+    if (btn(14)) x = -1; if (btn(15)) x = 1; if (btn(12)) y = -1; if (btn(13)) y = 1;
+    return { x, y, sprint: btn(7) || btn(6) };
+  }
+
+  clearEdges() {
+    const i = this.input;
+    i.kickPressed = i.kickReleased = i.passPressed = i.skillPressed = i.heightPressed = i.switchPressed = false;
+  }
+
+  // ---------------- לולאה ----------------
+  loop(now) {
+    if (this.destroyed) return;
+    requestAnimationFrame(this.loop);
+    let dt = (now - this.last) / 1000; this.last = now;
+    if (dt > 0.05) dt = 0.05;
+    if (this.paused) { this.render(0); return; }
+    this.t += dt; this.phaseT += dt;
+    this.readInput();
+    switch (this.phase) {
+      case 'ceremony': this.updateCeremony(dt); break;
+      case 'intro': this.updateIntro(dt); break;
+      case 'live': this.updateLive(dt); break;
+      case 'goal': this.updateGoal(dt); break;
+      case 'replay': this.updateReplay(dt); break;
+      case 'halftime': this.updateBreak(dt); break;
+      case 'end': this.updateEnd(dt); break;
+    }
+    this.clearEdges();
+    this.render(dt);
+  }
+
+  updateIntro(dt) {
+    const k = Math.min(1, this.phaseT / 3.2);
+    const e = k * k * (3 - 2 * k);
+    const ang = -0.9 + e * 2.4;
+    const rad = 100 - e * 50, hgt = 66 - e * 30;
+    this.camera.position.set(Math.sin(ang) * rad, hgt, Math.cos(ang) * rad);
+    this.camera.lookAt(0, 0, 0);
+    this.syncModels(dt, true);
+    if (this.cerLeave) {
+      const kk = Math.min(1, this.phaseT / 2.8), ee = kk * kk * (3 - 2 * kk);
+      this.sim.players.forEach((p, i) => {
+        const m = this.models[i], f = this.cerLeave[i];
+        m.group.position.set(f.x + (p.x - f.x) * ee, 0, f.z + (p.z - f.z) * ee);
+        if (kk < 1) { m.group.rotation.y = Math.atan2(p.x - f.x, p.z - f.z); m.update(0, { speed: 5.5 * Math.sin(Math.PI * kk) + 0.3, t: this.t }); }
+      });
+      if (kk >= 1) this.cerLeave = null;
+    }
+    if (this.phaseT > 3.2) { this.phase = 'live'; this.phaseT = 0; sfx('whistle'); this.comment(line('kickoff')); }
+  }
+
+  updateLive(dt) {
+    const sim = this.sim;
+    if (this.input.kickHeld) this.input.kickCharge = Math.min(1, (this.t - this.kickStart) / 1.0);
+    sim.step(dt, this.input);
+    this.recordReplay();
+    this.syncModels(dt);
+    this.broadcastCam(dt);
+    this.updateHud();
+    const b = sim.ball;
+    const nearGoal = Math.max(0, (Math.abs(b.x) - 30) / 34);
+    this.excite += ((0.25 + nearGoal * 0.7) - this.excite) * Math.min(1, dt * 1.5);
+    crowdLevel(this.excite);
+    if (sim.state === 'end' && this.phase === 'live') this.startEnd();
+  }
+
+  // ---------------- אירועים ----------------
+  onEvent(type, d) {
+    const sim = this.sim;
+    switch (type) {
+      case 'pass': sfx('pass', 0.7); if (d.p.team === 0 && Math.random() < 0.08) this.comment(line('pass')); break;
+      case 'shot': sfx('kick', 1); this.comment(line('shot')); this.excite = 1; break;
+      case 'save': sfx('kick', 0.6); this.comment(line('save')); sfx('roar'); this.clapAfterSave(d.p); break;
+      case 'post': sfx('post'); this.comment(line('post')); sfx('groan'); break;
+      case 'tackle': sfx('kick', 0.4); if (d.p.team === 0 && Math.random() < 0.5) this.comment(line('tackle')); break;
+      case 'skill': if (d.p && d.p.team === 0 && Math.random() < 0.4) this.comment(line('skill')); break;
+      case 'goal': this.onGoal(d); break;
+      case 'out': if (d.kind === 'corner') this.comment(line('corner')); else if (d.kind === 'throw' && Math.random() < 0.3) this.comment(line('out')); else if (d.kind === 'goalkick') { this.comment(line('gk')); if (sim.ball.shot === null) this.missReaction(); } break;
+      case 'half': sfx('whistle', 2); this.comment(line('half'), true); this.phase = 'halftime'; this.phaseT = 0; this.banner('מחצית', true); break;
+      case 'end': break;
+      case 'request': this.comment('ביקשת כדור!'); break;
+      case 'sub': break;
+      default: break;
+    }
+  }
+
+  tempEmote(m, type, sec) { if (!m) return; m._tempType = type; m._tempUntil = this.t + sec; }
+
+  missReaction() {
+    const k = this.sim.ball.lastKicker;
+    if (k && this.models[k.id] && Math.random() < 0.7) { this.tempEmote(this.models[k.id], 'headInHands', 1.6); this.comment(line('miss')); }
+  }
+
+  clapAfterSave(gk) {
+    if (!gk) return;
+    for (const p of this.sim.players) if (p.team === gk.team && !p.isGK && Math.random() < 0.3) this.tempEmote(this.models[p.id], 'clap', 1.3);
+  }
+
+  onGoal(gi) {
+    this.phase = 'goal'; this.phaseT = 0;
+    this.goalInfo = gi;
+    this.shake = 0.45;
+    this.excite = 1;
+    sfx('net'); sfx('goal');
+    this.stadium.rippleNet(gi.side, gi.z, gi.y);
+    const mine = gi.team === 0;
+    if (mine) {
+      const sc = gi.scorer ? gi.scorer.data.name : '';
+      this.comment(`${line('goal')} ${sc}`, true);
+      this.banner(gi.own ? 'שער עצמי!' : 'גול!');
+      this.showCelebBar();
+      if (this.coach) this.coach.emote = 'cheer';
+    } else {
+      this.comment(line('oppGoal'), true);
+      this.banner(`שער ל${this.oppName}`, true);
+      this.celebChoice = Math.floor(Math.random() * 5);
+      if (this.coach) this.coach.emote = 'headInHands';
+    }
+    this.frozenReplay = this.replayBuf.slice();
+    this.updateHud();
+  }
+
+  showCelebBar() {
+    this.celebWindow = true;
+    this.celebChoice = null;
+    const bar = document.createElement('div');
+    bar.className = 'celebrate-bar';
+    bar.innerHTML = CELEBS.map(([, label, key], i) => `<button class="btn btn-gold btn-sm" data-cel="${i}">${this.mobile ? '' : `<bdi class="num">${key}</bdi> `}${label}</button>`).join('');
+    bar.querySelectorAll('[data-cel]').forEach((b) => b.addEventListener('click', () => this.chooseCeleb(+b.dataset.cel)));
+    this.el.slot.appendChild(bar);
+    this.celebBar = bar;
+  }
+
+  chooseCeleb(i) {
+    if (!this.celebWindow) return;
+    this.celebWindow = false;
+    this.celebChoice = i;
+    if (this.celebBar) { this.celebBar.remove(); this.celebBar = null; }
+  }
+
+  startCeleb() {
+    const gi = this.goalInfo;
+    if (!gi || !gi.scorer) return;
+    const m = this.models[gi.scorer.id];
+    const c = CELEBS[this.celebChoice ?? 0][0];
+    m.emote = null;
+    m.play(c, 2.6);
+    gi.scorer.celebrate = { tx: gi.scorer.x, tz: gi.scorer.z, phase: 'pose' };
+    if (gi.team === 0 && c === 'cel_siu' && this.commentaryOn) speak('סיווו!', true);
+  }
+
+  updateGoal(dt) {
+    const sim = this.sim;
+    sim.step(dt, null);
+    this.syncModels(dt);
+    this.broadcastCam(dt, true);
+    const gi = this.goalInfo;
+    // כשהכובש הגיע לפינה (או שעבר זמן) מתחילה החגיגה שנבחרה
+    if (this.phaseT > 3.2 && this.celebWindow) this.chooseCeleb(Math.floor(Math.random() * 5));
+    const arrived = gi.scorer && gi.scorer.celebrate && gi.scorer.celebrate.phase === 'pose';
+    if (!this.celebStarted && this.celebChoice != null && (arrived || this.phaseT > 2.4)) { this.celebStarted = true; this.startCeleb(); }
+    if (this.phaseT > 5.6) {
+      this.celebStarted = false;
+      if (this.frozenReplay && this.frozenReplay.length > 20) this.startReplay();
+      else this.afterGoal();
+    }
+  }
+
+  afterGoal() {
+    for (const m of this.models) { m.emote = null; m.action = null; m._tempUntil = 0; }
+    if (this.coach) this.coach.emote = null;
+    this.celebChoice = null; this.celebStarted = false;
+    this.clearBanner();
+    if (this.replayBadge) { this.replayBadge.remove(); this.replayBadge = null; }
+    const conceded = this.goalInfo.team === 0 ? 1 : 0;
+    this.sim.kickoff(conceded);
+    this.phase = 'live'; this.phaseT = 0;
+    sfx('whistle');
+  }
+
+  // ---------------- הילוך חוזר ----------------
+  recordReplay() {
+    const s = this.sim;
+    const snap = new Float32Array(s.players.length * 4 + 4);
+    s.players.forEach((p, i) => { snap[i * 4] = p.x; snap[i * 4 + 1] = p.z; snap[i * 4 + 2] = p.heading; snap[i * 4 + 3] = p.speed; });
+    const b = s.ball; const o = s.players.length * 4;
+    snap[o] = b.x; snap[o + 1] = b.y; snap[o + 2] = b.z; snap[o + 3] = b.rot;
+    this.replayBuf.push({ t: this.t, d: snap });
+    while (this.replayBuf.length && this.t - this.replayBuf[0].t > 3.0) this.replayBuf.shift();
+  }
+
+  startReplay() {
+    this.phase = 'replay'; this.phaseT = 0;
+    this.clearBanner();
+    this.replayIdx = 0;
+    this.replayT = this.frozenReplay[0].t;
+    for (const m of this.models) { m.emote = null; m.action = null; }
+    const badge = document.createElement('div');
+    badge.className = 'replay-badge'; badge.textContent = 'הילוך חוזר';
+    this.el.slot.appendChild(badge);
+    this.replayBadge = badge;
+    const skip = document.createElement('button');
+    skip.className = 'btn btn-danger btn-sm'; skip.textContent = 'דלג';
+    skip.style.cssText = 'position:absolute;bottom:calc(140px + var(--sab));left:50%;transform:translateX(-50%)';
+    skip.addEventListener('click', () => this.skipReplay());
+    badge.after(skip); this.replaySkip = skip;
+  }
+
+  skipReplay() { if (this.phase !== 'replay') return; this.endReplay(); }
+  endReplay() { if (this.replaySkip) { this.replaySkip.remove(); this.replaySkip = null; } this.afterGoal(); }
+
+  updateReplay(dt) {
+    const buf = this.frozenReplay;
+    this.replayT += dt * 0.45;
+    while (this.replayIdx < buf.length - 2 && buf[this.replayIdx + 1].t < this.replayT) this.replayIdx++;
+    const a = buf[this.replayIdx], b = buf[Math.min(buf.length - 1, this.replayIdx + 1)];
+    const k = b.t > a.t ? Math.min(1, Math.max(0, (this.replayT - a.t) / (b.t - a.t))) : 0;
+    const n = this.sim.players.length;
+    const lerp = (i) => a.d[i] + (b.d[i] - a.d[i]) * k;
+    for (let i = 0; i < n; i++) {
+      const m = this.models[i];
+      m.group.position.set(lerp(i * 4), 0, lerp(i * 4 + 1));
+      m.group.rotation.y = a.d[i * 4 + 2];
+      m.update(dt * 0.45, { speed: lerp(i * 4 + 3), t: this.t, turn: 0 });
+      m.setControlled(false);
+    }
+    const o = n * 4;
+    const bx = lerp(o), by = Math.max(VIS_R, lerp(o + 1) - (BALL_R - VIS_R)), bz = lerp(o + 2);
+    this.ballMesh.position.set(bx, by, bz);
+    this.ballMesh.rotation.x = lerp(o + 3);
+    this.ballShadow.position.set(bx, 0.02, bz);
+    // מצלמה בזווית שער
+    const side = this.goalInfo.side;
+    const cam = this.camera;
+    const target = new THREE.Vector3(side * (HALF_W + 9), 5.5, side * 0 + (bz > 0 ? 10 : -10));
+    cam.position.lerp(target, this.phaseT < 0.05 ? 1 : Math.min(1, dt * 2));
+    cam.lookAt(bx, Math.max(1, by * 0.6), bz);
+    if (this.replayT >= buf[buf.length - 1].t) this.endReplay();
+  }
+
+  // ---------------- מחצית וסיום ----------------
+  updateBreak(dt) {
+    this.syncModels(dt);
+    this.broadcastCam(dt);
+    if (this.phaseT > 2.6) { this.clearBanner(); this.sim.kickoff(1); this.phase = 'live'; this.phaseT = 0; sfx('whistle'); this.comment(line('second')); }
+  }
+
+  startEnd() {
+    this.phase = 'end'; this.phaseT = 0;
+    sfx('whistle', 2);
+    this.comment(line('end'), true);
+    this.banner('סיום המשחק', true);
+    const [my, op] = this.sim.score;
+    const won = my > op;
+    for (const p of this.sim.players) {
+      const m = this.models[p.id];
+      this.tempEmote(m, my === op ? 'hands-hips' : (p.team === 0) === won ? 'clap' : 'headInHands', 999);
+    }
+    this.knockout = this.fixture.comp === 'ucl' || this.fixture.comp === 'cwc';
+    this.pens = null;
+    if (this.knockout && my === op && !this.trial) this.runShootout();
+  }
+
+  runShootout() {
+    const seq = [];
+    let a = 0, b = 0;
+    for (let i = 0; i < 5; i++) { const x = Math.random() < 0.78; const y = Math.random() < 0.74; seq.push([x, y]); }
+    a = seq.filter((s) => s[0]).length; b = seq.filter((s) => s[1]).length;
+    while (a === b) { const x = Math.random() < 0.78; const y = Math.random() < 0.72; seq.push([x, y]); if (x) a++; if (y) b++; }
+    this.pens = [a, b];
+    this.penSeq = seq;
+  }
+
+  updateEnd(dt) {
+    this.syncModels(dt);
+    this.broadcastCam(dt);
+    if (this.penSeq) {
+      // דו-קרב פנדלים מונפש לפי זמן
+      if (!this.penBox) {
+        this.banner('דו-קרב פנדלים!', false);
+        const box = document.createElement('div');
+        box.className = 'banner-big sub';
+        box.style.top = '54%';
+        this.el.slot.appendChild(box);
+        this.penBox = box; this.penIdx = 0; this.penNext = this.phaseT + 1.4; this.penA = 0; this.penB = 0;
+      }
+      if (this.phaseT >= this.penNext && !this.resultShown) {
+        if (this.penIdx >= this.penSeq.length) {
+          this.penBox.textContent = `פנדלים: ${this.penA} - ${this.penB}`;
+          if (this.phaseT >= this.penNext + 1.4) this.showResult();
+          return;
+        }
+        const [x, y] = this.penSeq[this.penIdx];
+        if (x) this.penA++; if (y) this.penB++;
+        sfx(x ? 'net' : 'groan');
+        this.penBox.textContent = `פנדלים ${this.penA} - ${this.penB}  ${x ? '✅' : '❌'} ${y ? '✅' : '❌'}`;
+        this.penIdx++;
+        this.penNext = this.phaseT + (this.penIdx >= this.penSeq.length ? 0 : 0.9);
+      }
+      return;
+    }
+    if (this.phaseT > 2.4 && !this.resultShown) this.showResult();
+  }
+
+  computeRating() {
+    const s = this.sim;
+    const me = s.players.find((p) => p.team === 0 && p.data.isUser);
+    if (!me) return { rating: null, goals: 0, assists: 0 };
+    const st = s.stats[me.id];
+    const [my, op] = s.score;
+    let r = 6.0 + st.goals * 1.0 + st.assists * 0.6 + st.onTarget * 0.15 + Math.min(12, st.passes) * 0.04 + st.tackles * 0.2 + (my > op ? 0.5 : my < op ? -0.4 : 0);
+    r = Math.max(3, Math.min(10, r));
+    return { rating: Math.round(r * 10) / 10, goals: st.goals, assists: st.assists, shots: st.shots };
+  }
+
+  showResult() {
+    if (this.resultShown) return;
+    this.resultShown = true;
+    const [my, op] = this.sim.score;
+    const rt = this.computeRating();
+    const poss = this.sim.possTime[0] + this.sim.possTime[1] > 0 ? Math.round((this.sim.possTime[0] / (this.sim.possTime[0] + this.sim.possTime[1])) * 100) : 50;
+    const shots = this.sim.players.filter((p) => p.team === 0).reduce((s, p) => s + this.sim.stats[p.id].shots, 0);
+    const oshots = this.sim.players.filter((p) => p.team === 1).reduce((s, p) => s + this.sim.stats[p.id].shots, 0);
+    const scorers = this.sim.players.filter((p) => this.sim.stats[p.id].goals > 0).map((p) => `${p.team === 0 ? '⚽' : '•'} ${p.data.name}${this.sim.stats[p.id].goals > 1 ? ` ×${this.sim.stats[p.id].goals}` : ''}`);
+    const div = document.createElement('div');
+    div.className = 'result-screen';
+    const title = this.pens ? (this.pens[0] > this.pens[1] ? 'ניצחון בפנדלים! 🎉' : 'הפסד בפנדלים') : my > op ? 'ניצחון! 🎉' : my === op ? 'תיקו' : 'הפסד';
+    div.innerHTML = `<div class="modal"><h2>${title}</h2><div class="result-score"><b>${escapeHtml(this.myClub.name)}</b><div class="big">${my} - ${op}</div><b>${escapeHtml(this.oppName)}</b></div>
+      ${this.pens ? `<p>פנדלים: <bdi class="num">${this.pens[0]} - ${this.pens[1]}</bdi></p>` : ''}
+      ${rt.rating != null ? `<p>הציון שלך במשחק</p><div class="rating-big">${rt.rating}</div><p class="muted">שערים <bdi class="num">${rt.goals}</bdi> • בישולים <bdi class="num">${rt.assists}</bdi> • בעיטות <bdi class="num">${rt.shots}</bdi></p>` : ''}
+      <p class="muted">החזקת כדור <bdi class="num">${poss}%</bdi> • בעיטות <bdi class="num">${shots} - ${oshots}</bdi></p>
+      ${scorers.length ? `<p style="font-size:14px">${scorers.map(escapeHtml).join(' • ')}</p>` : ''}
+      <div class="foot" style="justify-content:center"><button class="btn btn-primary btn-lg" id="res-cont">המשך לקריירה</button></div></div>`;
+    this.el.slot.appendChild(div);
+    div.querySelector('#res-cont').addEventListener('click', () => {
+      sfx('click');
+      const res = { my, op, rating: rt.rating, userGoals: rt.goals || 0, userAssists: rt.assists || 0, oppName: this.fixture.opponent };
+      if (this.pens) res.pens = this.fixture.home ? this.pens : [this.pens[1], this.pens[0]];
+      this.finish(res);
+    });
+  }
+
+  finish(res) {
+    if (this.ended) return;
+    this.ended = true;
+    this.destroy();
+    this.onEnd(res);
+  }
+
+  destroy() {
+    stopAnthem();
+    this.destroyed = true;
+    stopCrowd();
+    try { speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+    if (this.unbind) this.unbind();
+    if (this.renderer) { this.renderer.dispose(); try { this.renderer.forceContextLoss(); } catch (e) { /* ignore */ } }
+  }
+
+  // ---------------- השהיה וטקטיקה ----------------
+  togglePause() {
+    if (this.resultShown) return;
+    if (this.paused) { this.paused = false; if (this.pauseEl) { this.pauseEl.remove(); this.pauseEl = null; } this.last = performance.now(); return; }
+    this.paused = true;
+    const div = document.createElement('div');
+    div.className = 'pause-menu';
+    div.innerHTML = `<div class="modal"><h2>⏸ המשחק מושהה</h2><div class="grid" style="gap:10px"><button class="btn btn-primary btn-lg" data-p="resume">▶ המשך לשחק</button>${this.career.mode === 'manager' ? '<button class="btn btn-blue" data-p="tactics">☰ טקטיקה וחילופים</button>' : ''}<button class="btn btn-ghost" data-p="comm">${this.commentaryOn ? '🔇 כבה שדרנות' : '🔊 הפעל שדרנות'}</button><button class="btn btn-danger" data-p="quit">🚪 יציאה מהמשחק</button></div></div>`;
+    div.querySelector('[data-p=resume]').onclick = () => this.togglePause();
+    const tb = div.querySelector('[data-p=tactics]'); if (tb) tb.onclick = () => { this.togglePause(); this.openTactics(); };
+    div.querySelector('[data-p=comm]').onclick = (e) => { this.commentaryOn = !this.commentaryOn; e.target.textContent = this.commentaryOn ? '🔇 כבה שדרנות' : '🔊 הפעל שדרנות'; };
+    div.querySelector('[data-p=quit]').onclick = (e) => {
+      if (e.target.dataset.sure) { this.finish({ aborted: true }); return; }
+      e.target.dataset.sure = '1'; e.target.textContent = 'לחץ שוב לאישור היציאה (המשחק לא ייספר)';
+    };
+    this.el.slot.appendChild(div);
+    this.pauseEl = div;
+  }
+
+  openTactics() {
+    if (this.tacticsEl) { this.tacticsEl.remove(); this.tacticsEl = null; return; }
+    const sim = this.sim;
+    const div = document.createElement('div');
+    div.className = 'tactics';
+    let selSlot = null;
+    const render = () => {
+      const mine = sim.players.filter((p) => p.team === 0);
+      div.innerHTML = `<div class="row"><h4>☰ טקטיקה מהירה</h4><span class="sp"></span><button class="hud-btn" data-x style="width:34px;height:34px">✕</button></div>
+        <div><b style="font-size:12.5px">לחץ הגנתי</b><div class="opt-row" style="margin-top:4px">${[[0.7, 'נמוך'], [1, 'רגיל'], [1.3, 'גבוה']].map(([v, l]) => `<button class="opt ${sim.tactics.pressure === v ? 'on' : ''}" data-pr="${v}">${l}</button>`).join('')}</div></div>
+        <div><b style="font-size:12.5px">קו הגנה</b><div class="opt-row" style="margin-top:4px">${[[-1, 'נמוך'], [0, 'רגיל'], [1, 'גבוה']].map(([v, l]) => `<button class="opt ${sim.tactics.line === v ? 'on' : ''}" data-ln="${v}">${l}</button>`).join('')}</div></div>
+        <div><b style="font-size:12.5px">חילופים (<bdi class="num">${sim.subsUsed}/5</bdi>) • בחר שחקן ואז מחליף</b></div>
+        <div class="grid" style="gap:4px">${mine.map((p) => `<div class="sub-row ${selSlot === p.slot ? 'sel' : ''}" data-slot="${p.slot}"><span><bdi class="num">${p.data.num}</bdi> ${escapeHtml(p.data.name)} <span class="muted">${p.data.pos}</span></span><div class="meter"><i style="width:${p.stamina}%"></i></div></div>`).join('')}</div>
+        <div><b style="font-size:12.5px">ספסל</b></div>
+        <div class="grid" style="gap:4px">${this.bench.map((b, i) => `<button class="btn btn-ghost btn-sm" data-bench="${i}" ${selSlot == null || sim.subsUsed >= 5 ? 'disabled' : ''} style="justify-content:space-between"><span>${escapeHtml(b.name)}</span><bdi class="num">${b.pos} ${b.ovr}</bdi></button>`).join('') || '<span class="muted">אין מחליפים</span>'}</div>`;
+      div.querySelector('[data-x]').onclick = () => this.openTactics();
+      div.querySelectorAll('[data-pr]').forEach((b) => (b.onclick = () => { sim.tactics.pressure = +b.dataset.pr; render(); }));
+      div.querySelectorAll('[data-ln]').forEach((b) => (b.onclick = () => { sim.tactics.line = +b.dataset.ln; render(); }));
+      div.querySelectorAll('[data-slot]').forEach((b) => (b.onclick = () => { selSlot = +b.dataset.slot; render(); }));
+      div.querySelectorAll('[data-bench]').forEach((b) => (b.onclick = () => {
+        const i = +b.dataset.bench; const data = this.bench[i];
+        const ent = sim.players.find((p) => p.team === 0 && p.slot === selSlot);
+        if (ent.data.isUser) return;
+        const old = sim.substitute(selSlot, data);
+        if (!old) return;
+        this.bench.splice(i, 1, old);
+        if (this.makeBenchModels) this.makeBenchModels();
+        this.scene.remove(this.models[ent.id].group);
+        this.models[ent.id] = this.makeModel(ent);
+        this.comment(`חילוף: ${data.name} נכנס במקום ${old.name}`);
+        selSlot = null; render();
+      }));
+    };
+    render();
+    this.el.slot.appendChild(div);
+    this.tacticsEl = div;
+  }
+
+  // ---------------- רינדור ----------------
+  syncModels(dt, idle = false) {
+    const sim = this.sim;
+    const ctrl = sim.controlled;
+    sim.players.forEach((p, i) => {
+      const m = this.models[i];
+      m.group.position.set(p.x, 0, p.z);
+      m.group.rotation.y = p.heading;
+      if (p.act && m._lastAct !== p.act) { m._lastAct = p.act; m.play(p.act.type, p.act.dur, { left: p.act.left, dir: p.act.dir, h: p.act.h }); }
+      m.emote = p.emote || (m._tempUntil > this.t ? m._tempType : null);
+      m.update(dt, { speed: idle ? 0 : p.speed, sprint: p.sprinting, turn: p.turn, t: this.t, look: sim.ball, ready: !idle && Math.hypot(sim.ball.x - p.x, sim.ball.z - p.z) < 9 });
+      m.setControlled(p === ctrl && this.phase !== 'replay');
+    });
+    // הנפשות שחקנים מצבי emote מהסימולציה
+    this.updateTouchline(dt, idle);
+    const b = sim.ball;
+    this.ballMesh.position.set(b.x, Math.max(VIS_R, b.y - (BALL_R - VIS_R)), b.z);
+    const sp = Math.hypot(b.vx, b.vz);
+    if (sp > 0.05) { const ax = new THREE.Vector3(b.vz, 0, -b.vx).normalize(); this.ballMesh.rotateOnWorldAxis(ax, (sp * dt) / VIS_R); }
+    this.ballShadow.position.set(b.x, 0.02, b.z);
+    const sc = Math.max(0.4, 1 - b.y * 0.08); this.ballShadow.scale.set(sc, sc, 1);
+    // חץ כיוון במחשב
+    const showArrow = !this.mobile && ctrl && b.owner === ctrl && this.phase === 'live' && this.input.aim;
+    this.arrow.group.visible = !!showArrow;
+    if (showArrow) {
+      const a = this.input.aim;
+      const L = 2.2 + (this.input.kickHeld ? this.input.kickCharge : 0) * 6.5;
+      const ang = Math.atan2(a.x - ctrl.x, a.z - ctrl.z);
+      this.arrow.group.position.set(ctrl.x, 0.15, ctrl.z);
+      this.arrow.group.rotation.y = ang;
+      this.arrow.shaft.scale.set(1, L, 1); this.arrow.shaft.position.z = L / 2 + 0.6;
+      this.arrow.head.position.z = L + 0.9;
+    }
+  }
+
+  broadcastCam(dt, goalFocus = false) {
+    const b = this.sim.ball;
+    const cam = this.camera;
+    const k = this.portrait ? 1.22 : 1;
+    const tx = Math.max(-HALF_W + 18, Math.min(HALF_W - 18, b.x * 0.92));
+    const [ch, cd, fz, lz] = CAMS[this.settings.camera] || CAMS.broadcast;
+    const desired = new THREE.Vector3(tx, ch * k * (goalFocus ? 0.8 : 1), (cd * k + b.z * fz) * (goalFocus ? 0.78 : 1));
+    cam.position.lerp(desired, Math.min(1, dt * 2.4));
+    if (!this.look) this.look = new THREE.Vector3(b.x, 0, b.z * 0.5);
+    this.look.lerp(new THREE.Vector3(b.x * (goalFocus ? 1 : 0.96), 0, b.z * lz - 2), Math.min(1, dt * 3.2));
+    cam.lookAt(this.look);
+    if (this.settings.reduceMotion) this.shake = 0;
+    if (this.shake > 0) {
+      this.shake = Math.max(0, this.shake - dt);
+      const a = (this.shake / 0.45) * 0.9;
+      cam.position.x += (Math.random() - 0.5) * a; cam.position.y += (Math.random() - 0.5) * a;
+    }
+  }
+
+  updateHud() {
+    const s = this.sim;
+    const [my, op] = s.score;
+    const home = this.fixture.home;
+    this.el.score.textContent = home ? `${my} - ${op}` : `${op} - ${my}`;
+    this.el.clock.textContent = `${Math.min(90, Math.floor(s.clock))}'`;
+    const c = s.controlled;
+    if (c) {
+      this.el.stamName.textContent = `${c.data.num} ${c.data.name}`;
+      this.el.stamI.style.width = c.stamina + '%';
+    }
+    const charging = this.input.kickHeld && c && s.ball.owner === c;
+    this.el.power.classList.toggle('on', !!charging);
+    if (charging) this.el.powerI.style.width = this.input.kickCharge * 100 + '%';
+    this.drawRadar();
+  }
+
+  drawRadar() {
+    const g = this.radarCtx, W = 164, H = 102;
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = 'rgba(21,128,61,0.55)'; g.fillRect(0, 0, W, H);
+    g.strokeStyle = 'rgba(255,255,255,0.55)'; g.lineWidth = 1;
+    g.strokeRect(2, 2, W - 4, H - 4);
+    g.beginPath(); g.moveTo(W / 2, 2); g.lineTo(W / 2, H - 2); g.stroke();
+    g.beginPath(); g.arc(W / 2, H / 2, 11, 0, Math.PI * 2); g.stroke();
+    g.strokeRect(2, H / 2 - 20, 25, 40); g.strokeRect(W - 27, H / 2 - 20, 25, 40);
+    const X = (x) => ((x + HALF_W) / (HALF_W * 2)) * (W - 4) + 2, Y = (z) => ((z + HALF_D) / (HALF_D * 2)) * (H - 4) + 2;
+    const s = this.sim;
+    for (const p of s.players) {
+      const col = p.isGK ? (p.team === 0 ? '#0284c7' : '#f59e0b') : p.team === 0 ? this.kits.mine.shirt : this.kits.theirs.shirt;
+      g.fillStyle = col; g.strokeStyle = 'rgba(0,0,0,0.6)';
+      g.beginPath(); g.arc(X(p.x), Y(p.z), 3, 0, Math.PI * 2); g.fill(); g.stroke();
+    }
+    const c = s.controlled;
+    if (c) { g.shadowColor = '#22c55e'; g.shadowBlur = 8; g.fillStyle = '#22c55e'; g.beginPath(); g.arc(X(c.x), Y(c.z), 4.4, 0, Math.PI * 2); g.fill(); g.shadowBlur = 0; }
+    g.fillStyle = '#ffffff'; g.beginPath(); g.arc(X(s.ball.x), Y(s.ball.z), 2.4, 0, Math.PI * 2); g.fill();
+  }
+
+  render(dt) {
+    if (!this.renderer) return;
+    this.stadium.update(dt, this.t, this.excite);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  comment(text, priority = false) {
+    if (!text) return;
+    const el = this.el.comm;
+    el.textContent = '🎙️ ' + text;
+    el.style.opacity = '1';
+    clearTimeout(this.commTimer);
+    this.commTimer = setTimeout(() => { el.style.opacity = '0'; }, 2600);
+    if (this.commentaryOn) speak(text, priority);
+  }
+
+  banner(text, sub = false) {
+    this.clearBanner();
+    const d = document.createElement('div');
+    d.className = 'banner-big' + (sub ? ' sub' : '');
+    d.textContent = text;
+    this.el.slot.appendChild(d);
+    this.bannerEl = d;
+  }
+  clearBanner() { if (this.bannerEl) { this.bannerEl.remove(); this.bannerEl = null; } if (this.celebBar) { this.celebBar.remove(); this.celebBar = null; this.celebWindow = false; } }
+}
+
+export { GOAL_H };

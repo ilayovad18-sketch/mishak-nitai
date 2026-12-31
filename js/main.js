@@ -1,0 +1,401 @@
+// נקודת הכניסה: מסך בית, סטודיו יצירה, טעינת קריירות, הגדרות והפעלת משחק.
+import { escapeHtml, money, $, $$ } from './util.js';
+import { LEAGUES, LEAGUE_KEYS, CLUB_TEMPLATES, POS_HE, buildClub } from './data.js';
+import * as C from './career.js';
+import { crestImg, kitSwatch, portraitSvg, SKIN } from './art.js';
+import { loadSettings, saveSettings, loadCareers, deleteCareer, isPersistent } from './storage.js';
+import { openModal, toast, confirmBox } from './ui-kit.js';
+import { mountCareer, renderShell, save, getCareer, showResultModal, afterMatch } from './ui.js';
+import { unlock, setSound, setSpeech, sfx } from './audio.js';
+import * as Cloud from './cloud.js';
+
+let settings = loadSettings();
+let backdrop = null;
+
+function isTouch() { return 'ontouchstart' in window || navigator.maxTouchPoints > 0; }
+export function controlMode() {
+  if (settings.controlMode === 'desktop' || settings.controlMode === 'mobile') return settings.controlMode;
+  return isTouch() && Math.min(screen.width, screen.height) < 900 ? 'mobile' : 'desktop';
+}
+
+function applySettings() {
+  const b = document.body;
+  b.classList.toggle('mode-mobile', controlMode() === 'mobile');
+  b.classList.toggle('mode-desktop', controlMode() === 'desktop');
+  b.classList.toggle('joy-right', settings.joystickSide === 'right');
+  b.classList.toggle('touch-large', settings.touchSize === 'large');
+  b.classList.toggle('sound-off', !settings.sound);
+  b.classList.toggle('big-text', !!settings.bigText);
+  b.classList.toggle('hi-contrast', !!settings.contrast);
+  b.classList.toggle('reduce-motion', !!settings.reduceMotion);
+  setSound(settings.sound);
+  setSpeech(settings.commentary);
+  saveSettings(settings);
+}
+
+// ===================== מסך בית =====================
+function showEntry() {
+  $('#app').classList.add('hidden');
+  $('#app').innerHTML = '';
+  const entry = $('#entry');
+  entry.classList.remove('hidden');
+  const saves = loadCareers();
+  const dev = controlMode();
+  entry.innerHTML = `<div id="entry-bg"></div>
+  <div class="entry-shell">
+    <span class="kicker">מהדורת תלת-ממד מלאה • 6 ליגות אמיתיות • 110 קבוצות • עונת 2026-27</span>
+    <h1 class="title-main">אלוף הכדורגל</h1>
+    <p class="muted" style="margin:0;font-size:16px">נהל מועדון או בנה קריירה של כוכב. משחקים חיים בתלת-ממד עם שדרנות, קהל ואווירת שידור.</p>
+    <div class="quickbar">
+      <div class="seg" role="group" aria-label="סוג מכשיר"><button data-dev="desktop" class="${dev === 'desktop' ? 'on' : ''}">🖥️ מחשב</button><button data-dev="mobile" class="${dev === 'mobile' ? 'on' : ''}">📱 טלפון</button></div>
+      <label class="row" style="gap:6px;font-weight:700;font-size:14px">רמת קושי <select id="q-diff" style="width:auto;min-height:38px;padding:5px 10px">${Object.entries(C.DIFFICULTY).map(([k, d]) => `<option value="${k}" ${settings.difficulty === k ? 'selected' : ''}>${d.label}</option>`).join('')}</select></label>
+      <span class="sp"></span>
+      <button class="btn btn-ghost btn-sm" id="q-settings">⚙️ הגדרות מלאות</button>
+    </div>
+    <div class="entry-cards">
+      <button class="entry-card mgr" data-mode="manager"><span class="ic">👔</span><h2>קריירת מאמן</h2><p>בנה סגל 4-3-3, נהל תקציב, קנה ומכור שחקנים, טפח את האקדמיה ושלח סקאוטים לכל העולם.</p></button>
+      <button class="entry-card ply" data-mode="player"><span class="ic">⚡</span><h2>קריירת שחקן</h2><p>צור כוכב משלך, שמור על הכושר, תילחם על מקום בהרכב וקבל הצעות מקבוצות עילית.</p></button>
+      <button class="entry-card ult" data-mode="ultimate"><span class="ic">📦</span><h2>הקבוצה שלי</h2><p>קבוצה משלך עם שם וצבעים, פתח חבילות של שחקנים אמיתיים, קנה ומכור, ונצח את הליגה.</p></button>
+      <button class="entry-card qm" id="btn-quick"><span class="ic">🎮</span><h2>משחק מהיר</h2><p>בחר כל שתי קבוצות מכל הליגות ושחק מיד, עם טקס פתיחה ושדרנות.</p></button>
+    </div>
+    <div class="load-row"><button class="btn btn-ghost btn-lg" id="btn-load" ${saves.length ? '' : 'disabled'}>📂 טען קריירה שמורה <span class="chip ${saves.length ? 'g' : ''}"><bdi class="num">${saves.length}</bdi></span></button></div>
+    ${isPersistent() ? '' : '<p class="banner warn" style="margin-top:12px">⚠️ הדפדפן חוסם שמירה מקומית, ההתקדמות תישמר רק עד שתסגור את הדף.</p>'}
+  </div>`;
+  $$('[data-dev]', entry).forEach((b) => b.addEventListener('click', () => { settings.controlMode = b.dataset.dev; applySettings(); sfx('click'); showEntry(); }));
+  $('#q-diff', entry).addEventListener('change', (e) => { settings.difficulty = e.target.value; applySettings(); });
+  $('#q-settings', entry).addEventListener('click', openSettings);
+  $$('[data-mode]', entry).forEach((b) => b.addEventListener('click', () => { unlock(); sfx('click'); showStudio(b.dataset.mode); }));
+  $('#btn-load', entry).addEventListener('click', showLoad);
+  $('#btn-quick', entry).addEventListener('click', () => { unlock(); sfx('click'); showQuickMatch(); });
+  startBackdrop();
+}
+
+async function startBackdrop() {
+  const host = $('#entry-bg');
+  if (!host) return;
+  try {
+    if (!backdrop) {
+      const mod = await import('./match/backdrop.js');
+      backdrop = mod.createBackdrop(settings);
+    }
+    if (!$('#entry-bg')) return;
+    backdrop.attach($('#entry-bg'));
+  } catch (e) { console.warn('backdrop', e); }
+}
+function stopBackdrop() { if (backdrop) backdrop.detach(); }
+
+function showLoad() {
+  const saves = loadCareers().sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+  const md = openModal(`<h2>📂 קריירות שמורות</h2><div class="save-list">${saves.map((s) => {
+    const club = s.clubs && s.clubs[s.club];
+    return `<div class="save-item">${club ? crestImg(club, 42) : ''}<div style="flex:1"><b>${escapeHtml(s.name)}</b> <span class="chip ${s.mode === 'manager' ? 'g' : 'b'}">${s.mode === 'manager' ? 'מאמן' : 'שחקן'}</span><div class="muted" style="font-size:12.5px">${escapeHtml(s.club)} • עונה <bdi class="num">${s.season || 1}</bdi> • ${escapeHtml(C.dayLabel(s.day))} • ${escapeHtml(C.DIFFICULTY[s.difficulty]?.label || '')}</div></div><button class="btn btn-primary btn-sm" data-load="${escapeHtml(s.id)}">טען</button><button class="btn btn-danger btn-sm" data-del="${escapeHtml(s.id)}" aria-label="מחק">🗑</button></div>`;
+  }).join('') || '<p class="muted">אין קריירות שמורות במכשיר הזה.</p>'}</div>
+  <div class="cloud-box"><div class="row"><b>☁️ שמירות בענן</b><span class="sp"></span><button class="btn btn-ghost btn-sm" id="cloud-refresh">רענן</button></div><div id="cloud-list" class="muted" style="font-size:13.5px">בודק...</div></div>
+  <div class="foot"><button class="btn btn-ghost" data-close>סגור</button></div>`);
+  const cl = $('#cloud-list', md.m);
+  const loadCloud = async () => {
+    cl.textContent = 'מתחבר לענן...';
+    try {
+      const rows = await Cloud.listCloud();
+      if (rows === null) { cl.textContent = 'השמירה בענן לא זמינה כאן. הקריירות נשמרות בדפדפן של המכשיר הזה.'; return; }
+      const local = new Set(loadCareers().map((x) => x.id));
+      if (!rows.length) { cl.textContent = 'אין עדיין שמירות בענן לקוד הסנכרון הזה. אחרי המשחק הבא הקריירה תגובה אוטומטית.'; return; }
+      cl.innerHTML = rows.map((r) => `<div class="save-item"><div style="flex:1"><b>${escapeHtml(r.player_name || '')}</b> <span class="chip">${r.mode === 'ultimate' ? 'הקבוצה שלי' : r.mode === 'manager' ? 'מאמן' : 'שחקן'}</span><div class="muted" style="font-size:12.5px">${escapeHtml(r.club || '')} • עונה <bdi class="num">${Number(r.season) || 1}</bdi>${local.has(r.id) ? ' • גם במכשיר הזה' : ''}</div></div><button class="btn btn-blue btn-sm" data-pull="${escapeHtml(r.id)}">${local.has(r.id) ? 'טען מהענן' : 'הורד ושחק'}</button></div>`).join('');
+      $$('[data-pull]', cl).forEach((b) => b.addEventListener('click', async () => {
+        b.disabled = true; b.textContent = 'מוריד...';
+        try {
+          const c = await Cloud.pullCareer(b.dataset.pull);
+          if (!c) { toast('לא מצאתי את השמירה', 'err'); b.disabled = false; return; }
+          md.close(); openCareer(c); toast('הקריירה נטענה מהענן', 'ok');
+        } catch (e) { toast('ההורדה מהענן נכשלה', 'err'); b.disabled = false; b.textContent = 'נסה שוב'; }
+      }));
+    } catch (e) { cl.textContent = 'לא הצלחתי להתחבר לענן כרגע. נסה שוב בעוד רגע.'; }
+  };
+  $('#cloud-refresh', md.m).onclick = loadCloud;
+  loadCloud();
+  $$('[data-load]', md.m).forEach((b) => b.addEventListener('click', () => {
+    const c = loadCareers().find((x) => x.id === b.dataset.load);
+    if (!c) return;
+    md.close(); openCareer(c);
+  }));
+  $$('[data-del]', md.m).forEach((b) => b.addEventListener('click', async () => {
+    const ok = await confirmBox('מחיקת שמירה', 'הקריירה תימחק לצמיתות. להמשיך?', { ok: 'מחק', danger: true });
+    if (!ok) return;
+    deleteCareer(b.dataset.del); md.close(); showEntry(); if (loadCareers().length) showLoad();
+  }));
+}
+
+// ===================== סטודיו =====================
+function showStudio(mode) {
+  const ult = mode === 'ultimate';
+  if (ult) mode = 'manager';
+  const st = { mode, ultimate: ult, name: 'איתי כהן', league: 'israel', club: null, pos: 'ST', num: 9, skin: 'tan', hair: 'short', boots: '#22c55e', commentary: settings.commentary, clubName: 'הכוכבים של איתי', clubCode: 'ITY', home: '#7c3aed', homeShorts: '#ffffff', away: '#f8fafc', awayShorts: '#7c3aed' };
+  const entry = $('#entry');
+  const render = () => {
+    const clubs = CLUB_TEMPLATES.filter((c) => c.league === st.league);
+    if (!st.club || !clubs.some((c) => c.name === st.club)) st.club = clubs[0].name;
+    const preview = { skin: st.skin, hair: st.hair, hairColor: '#1c1917', name: '__preview__' };
+    const club = st.ultimate ? { name: st.clubName, code: st.clubCode, homeColor: st.home, homeShorts: st.homeShorts, awayColor: st.away, awayShorts: st.awayShorts } : CLUB_TEMPLATES.find((c) => c.name === st.club);
+    const weakest = clubs.slice().sort((a, b) => a.strength - b.strength)[0];
+    entry.querySelector('.entry-shell').innerHTML = `
+      <div class="row" style="margin-bottom:14px"><button class="btn btn-ghost btn-sm" id="st-back">→ חזרה</button><h2 style="font-size:24px;font-weight:900">${st.ultimate ? '📦 בונים את הקבוצה שלך' : mode === 'manager' ? '👔 סטודיו קריירת מאמן' : '⚡ סטודיו קריירת שחקן'}</h2></div>
+      <div class="studio">
+        <div class="grid" style="gap:12px">
+          <div class="row" style="align-items:end">
+            <label class="f" style="flex:1.4">שם מלא<input type="text" id="st-name" maxlength="28" value="${escapeHtml(st.name)}"></label>
+            <label class="f" style="flex:1">ליגה<select id="st-league">${LEAGUE_KEYS.map((k) => `<option value="${k}" ${st.league === k ? 'selected' : ''}>${LEAGUES[k].name}</option>`).join('')}</select></label>
+          </div>
+          ${st.ultimate ? `<div class="grid" style="gap:10px">
+            <div class="row" style="align-items:end"><label class="f" style="flex:2">שם הקבוצה<input type="text" id="st-cname" maxlength="24" value="${escapeHtml(st.clubName)}"></label><label class="f" style="flex:1">קיצור (3 אותיות)<input type="text" id="st-ccode" maxlength="4" value="${escapeHtml(st.clubCode)}" dir="ltr"></label></div>
+            <div class="row">${[['home', 'חולצת בית'], ['homeShorts', 'מכנסי בית'], ['away', 'חולצת חוץ'], ['awayShorts', 'מכנסי חוץ']].map(([k, l]) => `<label class="row" style="gap:6px;font-weight:700;font-size:13px">${l}<input type="color" data-col="${k}" value="${st[k]}" style="width:42px;height:32px;border:0;background:none;padding:0"></label>`).join('')}</div>
+            <p class="muted" style="margin:0;font-size:13px">הקבוצה שלך תיכנס ל${escapeHtml(LEAGUES[st.league].name)} במקום ${escapeHtml(weakest.name)}, עם סגל של 22 שחקנים אמיתיים בדירוג 62 עד 73 ו-€25M לחבילות ולקניות.</p>
+          </div>` : `<div><b style="font-size:13px;color:#cbd5e1">בחר מועדון</b><div class="club-grid" style="margin-top:6px">${clubs.map((c) => `<button class="club-opt ${c.name === st.club ? 'selected' : ''}" data-club="${escapeHtml(c.name)}">${crestImg(c, 44)}<b>${escapeHtml(c.name)}</b><span class="muted" style="font-size:12px">תקציב <bdi class="num">${money(c.budgetM)}</bdi></span><span class="kits">${kitSwatch(c.homeColor, c.homeShorts, 22)}${kitSwatch(c.awayColor, c.awayShorts, 22)}</span></button>`).join('')}</div></div>`}
+          ${mode === 'player' ? `<div class="row" style="align-items:end"><div style="flex:2"><b style="font-size:13px;color:#cbd5e1">עמדה</b><div class="opt-row" style="margin-top:5px">${['ST', 'LW', 'RW', 'CAM', 'CM'].map((p) => `<button class="opt ${st.pos === p ? 'on' : ''}" data-pos="${p}" title="${POS_HE[p]}"><bdi class="num">${p}</bdi></button>`).join('')}</div></div><label class="f" style="flex:1">מספר חולצה (1–99)<input type="number" id="st-num" min="1" max="99" value="${st.num}"></label></div>` : ''}
+          <div><b style="font-size:13px;color:#cbd5e1">${mode === 'player' ? 'מראה השחקן' : 'מראה המאמן (על הקווים)'}</b>
+            <div class="opt-row" style="margin-top:5px">${[['light', 'בהיר'], ['tan', 'שזוף'], ['med', 'ים-תיכוני'], ['dark', 'כהה']].map(([k, l]) => `<button class="opt ${st.skin === k ? 'on' : ''}" data-skin="${k}"><span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:${SKIN[k]};vertical-align:-2px"></span> ${l}</button>`).join('')}</div>
+            <div class="opt-row" style="margin-top:6px">${[['short', 'קצר'], ['spikes', 'קוצים'], ['afro', 'אפרו'], ['long', 'ארוך'], ['bun', 'קוקו'], ['shaved', 'גלח']].map(([k, l]) => `<button class="opt ${st.hair === k ? 'on' : ''}" data-hair="${k}">${l}</button>`).join('')}</div>
+            <div class="row" style="margin-top:8px"><label class="row" style="gap:8px;font-weight:700">צבע נעליים <input type="color" id="st-boots" value="${st.boots}" style="width:46px;height:34px;border:0;background:none;padding:0"></label><bdi class="num muted">${escapeHtml(st.boots)}</bdi><span class="sp"></span><label class="check"><input type="checkbox" id="st-comm" ${st.commentary ? 'checked' : ''}> שדרנות בעברית</label></div>
+          </div>
+        </div>
+        <div class="grid" style="gap:12px;align-content:start">
+          <div class="card preview-card"><div style="width:150px;height:150px;border-radius:50%;overflow:hidden;background:radial-gradient(circle,#1e3a8a,#0b1220);border:3px solid ${st.boots}">${portraitSvg(preview, club.homeColor)}</div><b style="margin-top:8px;font-size:18px">${escapeHtml(st.name || 'ללא שם')}</b><span class="muted">${mode === 'player' ? `${POS_HE[st.pos]} • #<bdi class="num">${st.num}</bdi>` : 'המאמן הראשי'} • ${escapeHtml(st.ultimate ? st.clubName : st.club)}</span><div class="row" style="margin-top:8px">${crestImg(club, 50)}${kitSwatch(club.homeColor, club.homeShorts, 36)}${kitSwatch(club.awayColor, club.awayShorts, 36)}</div></div>
+          <div class="card" style="font-size:14px"><b>רמת קושי:</b> ${escapeHtml(C.DIFFICULTY[settings.difficulty].label)} <span class="muted">(אפשר לשנות במסך הבית)</span><br><b>מכשיר:</b> ${controlMode() === 'mobile' ? 'טלפון (מגע)' : 'מחשב (מקלדת ועכבר)'}</div>
+          <button class="btn btn-primary btn-lg" id="st-start">🚀 ${st.ultimate ? 'צור את הקבוצה' : 'התחל קריירה'}</button>
+        </div>
+      </div>`;
+    const sh = entry.querySelector('.entry-shell');
+    $('#st-back', sh).onclick = () => showEntry();
+    $('#st-name', sh).addEventListener('change', (e) => { st.name = e.target.value.trim() || 'איתי כהן'; render(); });
+    $('#st-league', sh).addEventListener('change', (e) => { st.league = e.target.value; st.club = null; render(); });
+    $$('[data-club]', sh).forEach((b) => b.addEventListener('click', () => { st.club = b.dataset.club; sfx('click'); render(); }));
+    $$('[data-pos]', sh).forEach((b) => b.addEventListener('click', () => { st.pos = b.dataset.pos; render(); }));
+    $$('[data-skin]', sh).forEach((b) => b.addEventListener('click', () => { st.skin = b.dataset.skin; render(); }));
+    $$('[data-hair]', sh).forEach((b) => b.addEventListener('click', () => { st.hair = b.dataset.hair; render(); }));
+    const num = $('#st-num', sh); if (num) num.addEventListener('change', () => { st.num = Math.max(1, Math.min(99, parseInt(num.value, 10) || 9)); render(); });
+    $('#st-boots', sh).addEventListener('change', (e) => { st.boots = e.target.value; render(); });
+    $('#st-comm', sh).addEventListener('change', (e) => { st.commentary = e.target.checked; });
+    const cn = $('#st-cname', sh); if (cn) cn.addEventListener('change', () => { st.clubName = cn.value.trim() || 'הקבוצה שלי'; render(); });
+    const cc = $('#st-ccode', sh); if (cc) cc.addEventListener('change', () => { st.clubCode = (cc.value.trim() || 'MYT').toUpperCase().slice(0, 4); render(); });
+    $$('[data-col]', sh).forEach((inp) => inp.addEventListener('change', () => { st[inp.dataset.col] = inp.value; render(); }));
+    $('#st-start', sh).addEventListener('click', () => {
+      st.name = ($('#st-name', sh).value || '').trim() || 'איתי כהן';
+      if (cn) st.clubName = cn.value.trim() || 'הקבוצה שלי';
+      if (cc) st.clubCode = (cc.value.trim() || 'MYT').toUpperCase().slice(0, 4);
+      settings.commentary = st.commentary; applySettings();
+      const career = C.createCareer({ ...st, difficulty: settings.difficulty });
+      sfx('reveal');
+      openCareer(career);
+      toast(`הקריירה של ${career.name} התחילה!`, 'ok');
+    });
+  };
+  render();
+}
+
+// ===================== משחק מהיר =====================
+function showQuickMatch() {
+  const q = { hl: 'israel', h: null, al: 'premier', a: null, side: 'home', ceremony: settings.ceremony !== false };
+  const entry = $('#entry');
+  const pickClub = (lk, cur, avoid) => {
+    const list = CLUB_TEMPLATES.filter((c) => c.league === lk).sort((x, y) => y.strength - x.strength);
+    return list.some((c) => c.name === cur && c.name !== avoid) ? cur : (list.find((c) => c.name !== avoid) || list[0]).name;
+  };
+  const sideHtml = (key, lk, cur, label) => {
+    const list = CLUB_TEMPLATES.filter((c) => c.league === lk).sort((x, y) => y.strength - x.strength);
+    const c = CLUB_TEMPLATES.find((x) => x.name === cur);
+    return `<div class="card qm-side"><b class="muted">${label}</b>
+      <div class="row" style="justify-content:center;margin:8px 0">${crestImg(c, 64)}</div>
+      <label class="f">ליגה<select data-ql="${key}">${LEAGUE_KEYS.map((k) => `<option value="${k}" ${k === lk ? 'selected' : ''}>${LEAGUES[k].name}</option>`).join('')}</select></label>
+      <label class="f" style="margin-top:8px">קבוצה<select data-qc="${key}">${list.map((x) => `<option value="${escapeHtml(x.name)}" ${x.name === cur ? 'selected' : ''}>${escapeHtml(x.name)} (${x.strength})</option>`).join('')}</select></label>
+      <div class="row" style="justify-content:center;margin-top:8px">${kitSwatch(c.homeColor, c.homeShorts, 30)}${kitSwatch(c.awayColor, c.awayShorts, 30)}</div></div>`;
+  };
+  const render = () => {
+    q.h = pickClub(q.hl, q.h, null);
+    q.a = pickClub(q.al, q.a, q.h);
+    entry.querySelector('.entry-shell').innerHTML = `
+      <div class="row" style="margin-bottom:14px"><button class="btn btn-ghost btn-sm" id="qm-back">→ חזרה</button><h2 style="font-size:24px;font-weight:900">🎮 משחק מהיר</h2></div>
+      <div class="qm-grid">${sideHtml('h', q.hl, q.h, '🏠 קבוצת הבית')}<div class="qm-vs">VS</div>${sideHtml('a', q.al, q.a, '✈️ קבוצת החוץ')}</div>
+      <div class="card" style="margin-top:12px"><div class="row" style="flex-wrap:wrap;gap:12px">
+        <div><b style="font-size:13px;color:#cbd5e1">אני משחק עם</b><div class="opt-row" style="margin-top:5px"><button class="opt ${q.side === 'home' ? 'on' : ''}" data-side="home">קבוצת הבית</button><button class="opt ${q.side === 'away' ? 'on' : ''}" data-side="away">קבוצת החוץ</button></div></div>
+        <label class="f" style="width:auto">רמת קושי<select id="qm-diff">${Object.entries(C.DIFFICULTY).map(([k, d]) => `<option value="${k}" ${settings.difficulty === k ? 'selected' : ''}>${d.label}</option>`).join('')}</select></label>
+        <label class="check"><input type="checkbox" id="qm-cer" ${q.ceremony ? 'checked' : ''}> טקס פתיחה עם התקווה</label>
+        <span class="sp"></span><button class="btn btn-ghost" id="qm-rand">🎲 הגרל</button><button class="btn btn-primary btn-lg" id="qm-go">⚽ שחק עכשיו</button>
+      </div></div>`;
+    const sh = entry.querySelector('.entry-shell');
+    $('#qm-back', sh).onclick = () => showEntry();
+    $$('[data-ql]', sh).forEach((el) => el.addEventListener('change', () => { q[el.dataset.ql + 'l'] = el.value; q[el.dataset.ql] = null; render(); }));
+    $$('[data-qc]', sh).forEach((el) => el.addEventListener('change', () => { q[el.dataset.qc] = el.value; if (q.h === q.a) q[el.dataset.qc === 'h' ? 'a' : 'h'] = null; render(); }));
+    $$('[data-side]', sh).forEach((b) => b.addEventListener('click', () => { q.side = b.dataset.side; render(); }));
+    $('#qm-cer', sh).addEventListener('change', (e) => { q.ceremony = e.target.checked; });
+    $('#qm-diff', sh).addEventListener('change', (e) => { settings.difficulty = e.target.value; applySettings(); });
+    $('#qm-rand', sh).onclick = () => { const all = CLUB_TEMPLATES; const x = all[Math.floor(Math.random() * all.length)]; let y = x; while (y === x) y = all[Math.floor(Math.random() * all.length)]; q.hl = x.league; q.h = x.name; q.al = y.league; q.a = y.name; sfx('click'); render(); };
+    $('#qm-go', sh).onclick = () => startQuick(q);
+  };
+  render();
+}
+
+function startQuick(q) {
+  const seed = Math.floor(Math.random() * 1e9);
+  const H = buildClub(CLUB_TEMPLATES.find((c) => c.name === q.h), seed);
+  const A = buildClub(CLUB_TEMPLATES.find((c) => c.name === q.a), seed + 7);
+  const mine = q.side === 'home' ? H : A, opp = q.side === 'home' ? A : H;
+  const qc = { id: 'quick', quick: true, mode: 'manager', name: 'אני', clubs: { [H.name]: H, [A.name]: A }, club: mine.name, league: mine.league, difficulty: settings.difficulty, commentary: settings.commentary, selectedKit: 'home', opponentKit: 'auto', look: { skin: 'tan', hair: 'short', boots: '#22c55e' } };
+  const fx = { opponent: opp.name, home: q.side === 'home', comp: 'friendly', compLabel: 'משחק ידידות', day: 1 };
+  playQuick(qc, fx, q);
+}
+
+async function playQuick(qc, fx, q) {
+  if (matchRunning) return;
+  matchRunning = true;
+  stopBackdrop();
+  const root = document.createElement('div');
+  root.id = 'match-root';
+  root.innerHTML = '<div class="loading">⚽ טוען את האצטדיון...</div>';
+  document.body.appendChild(root);
+  document.body.style.overflow = 'hidden';
+  try {
+    const mod = await import('./match/engine.js');
+    const kits = C.resolveKits(qc, fx);
+    mod.startMatch({
+      root, career: qc, fixture: fx, kits, trial: false, settings: { ...settings, ceremony: q.ceremony, controlMode: controlMode() },
+      difficulty: C.DIFFICULTY[settings.difficulty] || C.DIFFICULTY.medium,
+      onEnd: (res) => {
+        root.remove();
+        document.body.style.overflow = '';
+        matchRunning = false;
+        startBackdrop();
+        if (res.aborted) { toast('יצאת מהמשחק'); return; }
+        const hs = fx.home ? res.my : res.op, as = fx.home ? res.op : res.my;
+        const homeName = fx.home ? qc.club : fx.opponent, awayName = fx.home ? fx.opponent : qc.club;
+        const verdict = res.my > res.op ? '🏆 ניצחת!' : res.my === res.op ? '🤝 תיקו' : '😔 הפסד';
+        const md = openModal(`<h2>${verdict}</h2><p style="font-size:22px;font-weight:900;text-align:center"><bdi>${escapeHtml(homeName)}</bdi> <bdi class="num">${hs} - ${as}</bdi> <bdi>${escapeHtml(awayName)}</bdi></p>${res.pens ? `<p class="muted" style="text-align:center">פנדלים <bdi class="num">${res.pens[0]}-${res.pens[1]}</bdi></p>` : ''}<div class="foot"><button class="btn btn-ghost" data-act="menu">🏠 תפריט</button><button class="btn btn-primary" data-act="again">🔁 עוד משחק</button></div>`);
+        md.m.querySelector('[data-act=menu]').onclick = () => { md.close(); showEntry(); };
+        md.m.querySelector('[data-act=again]').onclick = () => { md.close(); startQuick(q); };
+      },
+    });
+  } catch (e) {
+    root.remove(); document.body.style.overflow = ''; matchRunning = false;
+    toast('לא הצלחתי לטעון את המשחק', 'err');
+  }
+}
+
+// ===================== קריירה =====================
+function openCareer(career) {
+  // תיקון קריירות ישנות
+  if (!career.look) career.look = { skin: 'tan', hair: 'short', boots: '#22c55e' };
+  if (!career.news) career.news = [];
+  if (!career.trophies) career.trophies = [];
+  if (!career.loans) career.loans = [];
+  if (!career.stats) career.stats = { goals: 0, assists: 0, apps: 0 };
+  C.rebuildFixtures(career);
+  stopBackdrop();
+  $('#entry').classList.add('hidden');
+  $('#entry').innerHTML = '';
+  mountCareer(career, { openSettings, exit: showEntry, playMatch, remount: () => renderShell() });
+}
+
+let matchRunning = false;
+async function playMatch(fx) {
+  if (matchRunning) return;
+  matchRunning = true;
+  const career = getCareer();
+  const root = document.createElement('div');
+  root.id = 'match-root';
+  root.innerHTML = '<div class="loading">⚽ טוען את האצטדיון...</div>';
+  document.body.appendChild(root);
+  document.body.style.overflow = 'hidden';
+  try {
+    const mod = await import('./match/engine.js');
+    const kits = C.resolveKits(career, fx);
+    const trial = career.mode === 'player' && career.playerBenched;
+    mod.startMatch({
+      root, career, fixture: fx, kits, trial, settings: { ...settings, controlMode: controlMode() },
+      difficulty: C.DIFFICULTY[career.difficulty] || C.DIFFICULTY.medium,
+      onEnd: (res) => {
+        root.remove();
+        document.body.style.overflow = '';
+        matchRunning = false;
+        if (res.aborted) { toast('יצאת מהמשחק. המשחק לא נספר.'); renderShell(); return; }
+        let out;
+        if (trial) {
+          // משחק מבחן: הליגה עצמה מסומלצת והמבחן משפיע על הכושר
+          const league = C.simBenchedLeagueMatch(career, fx);
+          const won = res.my > res.op ? 'W' : res.my === res.op ? 'D' : 'L';
+          out = { res: won, formDelta: 0, notes: [], reward: 0 };
+          const before = career.playerForm;
+          const d = won === 'W' ? 14 : won === 'D' ? 1 : -12;
+          career.playerForm = Math.max(0, Math.min(100, career.playerForm + d + Math.round(((res.rating || 6.5) - 6.5) * 2)));
+          out.formDelta = career.playerForm - before;
+          career.playerTrialMatches++;
+          if (won !== 'L' && career.playerForm >= 45) { career.playerBenched = false; career.playerBenchMatches = 0; C.putUserInLineup(career); out.notes.push('עברת את משחק המבחן! חזרת להרכב הפותח.'); }
+          else out.notes.push('משחק המבחן לא הספיק. צריך תיקו או ניצחון וכושר 45% ומעלה.');
+          out.notes.push(`בליגה הקבוצה שיחקה בלעדיך: ${league.my}-${league.op}`);
+          out.rating = res.rating;
+        } else {
+          out = C.recordUserResult(career, fx, res.my, res.op, { rating: res.rating, goals: res.userGoals, assists: res.userAssists, pens: res.pens });
+        }
+        save();
+        Cloud.queueBackup(getCareer(), true);
+        renderShell();
+        let pensText = '';
+        if (res.pens) { const mp = fx.home ? res.pens[0] : res.pens[1], op = fx.home ? res.pens[1] : res.pens[0]; pensText = `${mp > op ? 'ניצחון' : 'הפסד'} בפנדלים ${mp}-${op}`; }
+        showResultModal(trial ? { ...fx, opponent: res.oppName || fx.opponent } : fx, res.my, res.op, out, pensText);
+        afterMatch(out);
+      },
+    });
+  } catch (e) {
+    console.error(e);
+    root.remove(); document.body.style.overflow = ''; matchRunning = false;
+    toast('לא הצלחתי לטעון את המשחק התלת-ממדי במכשיר הזה. אפשר לדלג בסימולציה.', 'err');
+  }
+}
+
+// ===================== הגדרות =====================
+function openSettings() {
+  const md = openModal(`<h2>⚙️ הגדרות</h2><div class="grid" style="gap:12px">
+    <label class="f">מצב שליטה<select id="s-mode"><option value="auto">אוטומטי לפי המכשיר</option><option value="desktop">מחשב: מקלדת ועכבר</option><option value="mobile">טלפון: ג׳ויסטיק מגע</option></select></label>
+    <label class="f">צד הג׳ויסטיק<select id="s-joy"><option value="left">שמאל</option><option value="right">ימין</option></select></label>
+    <label class="f">גודל כפתורי מגע<select id="s-size"><option value="normal">רגיל (68 פיקסלים)</option><option value="large">גדול (82 פיקסלים)</option></select></label>
+    <label class="f">רמת קושי<select id="s-diff">${Object.entries(C.DIFFICULTY).map(([k, d]) => `<option value="${k}">${d.label}</option>`).join('')}</select></label>
+    <label class="f">איכות גרפיקה<select id="s-q"><option value="auto">אוטומטית</option><option value="high">גבוהה</option><option value="low">חסכונית</option></select></label>
+    <div class="row" style="flex-wrap:wrap"><label class="check"><input type="checkbox" id="s-cer"> טקס פתיחה עם התקווה לפני כל משחק</label></div>
+    <b style="font-size:14px">☁️ שמירה בענן</b>
+    <div class="grid" style="gap:6px"><span class="muted" style="font-size:13px">קוד הסנכרון שלך. כדי לשחק באותן קריירות במכשיר אחר, הכנס שם את אותו קוד. אל תשתף אותו עם אחרים.</span>
+      <div class="row"><code id="s-key" style="direction:ltr;font-size:12.5px;user-select:all;flex:1">${escapeHtml(Cloud.syncKey())}</code><button class="btn btn-ghost btn-sm" id="s-copy">העתק</button></div>
+      <div class="row"><input type="text" id="s-newkey" dir="ltr" placeholder="NITAI-..." style="flex:1" autocomplete="off"><button class="btn btn-ghost btn-sm" id="s-usekey">השתמש בקוד</button></div>
+      <span class="muted" id="s-cloud" style="font-size:12.5px"></span></div>
+    <b style="font-size:14px">♿ נגישות</b>
+    <div class="row" style="flex-wrap:wrap"><label class="check"><input type="checkbox" id="s-big"> טקסט גדול</label><label class="check"><input type="checkbox" id="s-con"> ניגודיות גבוהה</label><label class="check"><input type="checkbox" id="s-rm"> פחות תנועה והבהובים</label></div>
+    <label class="f">מצלמת משחק<select id="s-cam"><option value="broadcast">שידור (מומלץ)</option><option value="close">קרובה</option><option value="far">רחבה</option></select></label>
+    <div class="row"><label class="check"><input type="checkbox" id="s-sound"> סאונד ואפקטים</label><label class="check"><input type="checkbox" id="s-comm"> שדרנות בעברית</label></div>
+    <p class="muted" style="margin:0;font-size:12.5px">כל שינוי נשמר מיד במכשיר הזה. רמת הקושי של קריירה קיימת משתנה גם היא.</p>
+  </div><div class="foot"><button class="btn btn-primary" data-close>סיום</button></div>`);
+  const m = md.m;
+  $('#s-mode', m).value = settings.controlMode; $('#s-joy', m).value = settings.joystickSide; $('#s-size', m).value = settings.touchSize;
+  $('#s-diff', m).value = settings.difficulty; $('#s-q', m).value = settings.quality; $('#s-cam', m).value = settings.camera || 'broadcast'; $('#s-cer', m).checked = settings.ceremony !== false; $('#s-big', m).checked = !!settings.bigText; $('#s-con', m).checked = !!settings.contrast; $('#s-rm', m).checked = !!settings.reduceMotion; $('#s-sound', m).checked = settings.sound; $('#s-comm', m).checked = settings.commentary;
+  const upd = () => {
+    settings.controlMode = $('#s-mode', m).value; settings.joystickSide = $('#s-joy', m).value; settings.touchSize = $('#s-size', m).value;
+    settings.difficulty = $('#s-diff', m).value; settings.quality = $('#s-q', m).value; settings.camera = $('#s-cam', m).value; settings.ceremony = $('#s-cer', m).checked; settings.bigText = $('#s-big', m).checked; settings.contrast = $('#s-con', m).checked; settings.reduceMotion = $('#s-rm', m).checked; settings.sound = $('#s-sound', m).checked; settings.commentary = $('#s-comm', m).checked;
+    applySettings();
+    const c = getCareer(); if (c && !$('#app').classList.contains('hidden')) { c.difficulty = settings.difficulty; save(); }
+  };
+  $$('select,input', m).forEach((x) => { if (x.id !== 's-newkey') x.addEventListener('change', upd); });
+  $('#s-copy', m).onclick = async () => { try { await navigator.clipboard.writeText(Cloud.syncKey()); toast('הקוד הועתק', 'ok'); } catch (e) { toast('סמן את הקוד והעתק ידנית'); } };
+  $('#s-usekey', m).onclick = () => { if (Cloud.setSyncKey($('#s-newkey', m).value)) { $('#s-key', m).textContent = Cloud.syncKey(); toast('הקוד עודכן. השמירות בענן של הקוד הזה יופיעו בטעינת קריירה.', 'ok'); } else toast('הקוד לא תקין. הוא מתחיל ב-NITAI-', 'err'); };
+  const sc = $('#s-cloud', m); const off = Cloud.onCloudStatus((st) => { if (!sc.isConnected) { off(); return; } sc.textContent = st.state === 'saved' ? 'גיבוי אחרון לענן הצליח' : st.state === 'offline' ? 'כאן אין גישה לענן, השמירה בדפדפן בלבד' : st.state === 'error' ? 'הגיבוי האחרון לענן נכשל, ננסה שוב בשמירה הבאה' : ''; });
+}
+
+// ===================== אתחול =====================
+function boot() {
+  applySettings();
+  const hot = window.claude && window.claude.hot;
+  const start = (data) => {
+    const id = data && data.careerId;
+    const c = id && loadCareers().find((x) => x.id === id);
+    if (c) openCareer(c); else showEntry();
+  };
+  try { if (hot && hot.snapshot) hot.snapshot(() => ({ careerId: getCareer() && !$('#app').classList.contains('hidden') ? getCareer().id : null })); } catch (e) { /* ignore */ }
+  if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
+  window.addEventListener('pointerdown', unlock, { once: true });
+  window.addEventListener('keydown', unlock, { once: true });
+}
+boot();

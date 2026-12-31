@@ -1,0 +1,505 @@
+// מעטפת הקריירה וכל הלשוניות.
+import { escapeHtml, money, clamp, $, $$ } from './util.js';
+import { LEAGUES, LEAGUE_KEYS, POS_HE, POSITIONS, FORMATION_433, SLOT_XY, STAT_LABELS, STAT_LABELS_GK, PLAYSTYLES, NATIONS, cardTier, TIER_HE, lineupPlayers, teamStrength, COMPS } from './data.js';
+import * as C from './career.js';
+import { crestImg, portraitHtml, kitSwatch, cropImageFile } from './art.js';
+import { saveCareer, savePhoto, isPersistent } from './storage.js';
+import { openModal, toast, confirmBox } from './ui-kit.js';
+import { openNegotiation, walkout } from './negotiation.js';
+import { sfx, unlock } from './audio.js';
+import { queueBackup, cloudStatus } from './cloud.js';
+
+let career = null;
+let hooks = {};
+let lineupSel = null;
+let marketState = { q: '', pos: '', sub: 'market' };
+let leagueView = null;
+
+const TABS_MANAGER = [['m_match', '⚽', 'משחק'], ['m_lineup', '🧩', 'הרכב'], ['m_league', '🏆', 'טבלאות'], ['m_calendar', '📅', 'לוח שנה'], ['m_market', '💼', 'שוק והחתמות'], ['m_academy', '🌱', 'אקדמיה'], ['m_scout', '🔭', 'סקאוטינג'], ['m_talk', '🗣️', 'שיחה']];
+const TABS_PLAYER = [['m_match', '⚽', 'משחק'], ['m_lineup', '🧩', 'הרכב'], ['m_league', '🏆', 'טבלאות'], ['m_calendar', '📅', 'לוח שנה'], ['player_offers', '📩', 'הצעות וחוזה'], ['m_talk', '🗣️', 'שיחה']];
+
+export function save() {
+  if (!career) return;
+  const ok = saveCareer(career);
+  queueBackup(career);
+  const ind = $('#save-ind');
+  const cs = cloudStatus();
+  const cloud = cs.state === 'saved' ? ' ☁️' : cs.state === 'saving' ? ' ☁️…' : '';
+  if (ind) { ind.textContent = (ok ? 'נשמר ✓' : isPersistent() ? 'שגיאת שמירה' : 'שמירה זמנית') + cloud; ind.className = 'stat-pill ' + (ok ? '' : 'warn'); ind.title = cs.state === 'saved' ? 'גובה גם בענן' : cs.state === 'offline' ? 'שמירה בענן לא זמינה כאן, נשמר בדפדפן' : ''; }
+}
+
+export function mountCareer(c, h) {
+  career = c; hooks = h || {};
+  lineupSel = null;
+  leagueView = career.tableView || career.league;
+  const app = $('#app');
+  app.classList.remove('hidden');
+  renderShell();
+  save();
+}
+
+export function getCareer() { return career; }
+
+function tabs() {
+  if (career.mode !== 'manager') return [...TABS_PLAYER.slice(0, 4), ['m_training', '🏋️', 'אימונים'], ...TABS_PLAYER.slice(4)];
+  const t = [...TABS_MANAGER.slice(0, 2), ['m_training', '🏋️', 'אימונים'], ...TABS_MANAGER.slice(2)];
+  if (career.ultimate) t.splice(2, 0, ['m_packs', '📦', 'חבילות']);
+  return t;
+}
+
+export function renderShell() {
+  const app = $('#app');
+  const club = C.squadOf(career);
+  if (!tabs().some((t) => t[0] === career.activeTab)) career.activeTab = 'm_match';
+  app.innerHTML = `
+    <header class="topbar">
+      <div class="tb-club">${crestImg(club, 40)}<div><h1>${escapeHtml(club.name)}</h1><div class="muted" style="font-size:12.5px">${career.ultimate ? '📦 הקבוצה שלי' : career.mode === 'manager' ? '👔 קריירת מאמן' : '⚡ קריירת שחקן'} • ${escapeHtml(career.name)} • ${escapeHtml(LEAGUES[career.league].name)}</div></div></div>
+      <span class="sp"></span>
+      <div class="tb-stats" id="tb-stats"></div>
+      <button class="btn btn-ghost btn-sm" id="btn-settings" aria-label="הגדרות">⚙️ הגדרות</button>
+      <button class="btn btn-ghost btn-sm" id="btn-exit">🏠 תפריט</button>
+    </header>
+    <nav class="tabs" role="tablist">${tabs().map(([id, ic, label]) => `<button class="tab ${career.activeTab === id ? 'on' : ''}" data-tab="${id}" role="tab"><span>${ic}</span>${label}</button>`).join('')}</nav>
+    <main id="view"></main>`;
+  $$('.tab', app).forEach((b) => b.addEventListener('click', () => { sfx('click'); career.activeTab = b.dataset.tab; lineupSel = null; renderShell(); save(); }));
+  $('#btn-settings').addEventListener('click', () => hooks.openSettings && hooks.openSettings());
+  $('#btn-exit').addEventListener('click', () => { save(); hooks.exit && hooks.exit(); });
+  renderStats();
+  renderView();
+}
+
+function renderStats() {
+  const box = $('#tb-stats');
+  if (!box) return;
+  const parts = [`<span class="stat-pill">📅 ${escapeHtml(C.dayLabel(career.day))} <bdi class="num">${C.YEAR}</bdi> • עונה <bdi class="num">${career.season}</bdi></span>`];
+  if (career.mode === 'manager') parts.push(`<span class="stat-pill">💰 תקציב <bdi class="num" style="color:${career.budgetM < 0 ? '#fecaca' : '#86efac'}">${money(career.budgetM)}</bdi></span>`, `<span class="stat-pill">🔥 מוראל <bdi class="num">${career.morale}</bdi></span>`);
+  else parts.push(`<span class="stat-pill">💪 כושר <bdi class="num">${career.playerForm}%</bdi></span>`, `<span class="stat-pill">⭐ דירוג <bdi class="num">${me()?.ovr ?? '-'}</bdi></span>`);
+  parts.push(`<span class="stat-pill" id="save-ind">נשמר ✓</span>`);
+  box.innerHTML = parts.join('');
+}
+
+function me() { return career.mode === 'player' ? C.squadOf(career).players.find((p) => p.id === career.userPlayerId) : null; }
+
+function refresh() { renderStats(); renderView(); save(); }
+
+function renderView() {
+  const v = $('#view');
+  const t = career.activeTab;
+  const fn = { m_match: viewMatch, m_lineup: viewLineup, m_league: viewLeague, m_calendar: viewCalendar, m_market: viewMarket, m_academy: viewAcademy, m_scout: viewScout, m_talk: viewTalk, player_offers: viewOffers, m_training: viewTraining, m_packs: viewPacks }[t] || viewMatch;
+  fn(v);
+}
+
+// ===================== משחק =====================
+function viewMatch(v) {
+  const fx = C.nextFixture(career);
+  const club = C.squadOf(career);
+  let next = '';
+  if (!fx) {
+    next = `<div class="next-match"><h2 style="font-size:24px;font-weight:900">🏁 העונה הסתיימה</h2><p class="muted" style="margin:0">כל המשחקים שלך בעונה שוחקו. אפשר לסיים את העונה ולהתחיל עונה חדשה.</p><div class="row"><button class="btn btn-gold btn-lg" id="btn-newseason">🌟 עונה חדשה</button></div></div>`;
+  } else {
+    const opp = career.clubs[fx.opponent];
+    const home = fx.home ? club : opp, away = fx.home ? opp : club;
+    const days = fx.day - career.day;
+    const isToday = days === 0;
+    const kits = C.resolveKits(career, fx);
+    const benched = career.mode === 'player' && career.playerBenched;
+    next = `<div class="next-match">
+      <div class="row"><span class="chip ${fx.comp === 'ucl' ? 'b' : fx.comp === 'cwc' ? 'y' : 'g'}">${escapeHtml(fx.compLabel)}</span><span class="sp"></span><span class="countdown">${isToday ? '⏱ המשחק היום!' : `⏳ בעוד <bdi class="num">${days}</bdi> ימים • ${escapeHtml(C.dayLabel(fx.day))}`}</span></div>
+      <div class="vs">
+        <div class="team">${crestImg(home, 76)}<b>${escapeHtml(home.name)}</b><span class="muted" style="font-size:12px">דירוג <bdi class="num">${teamStrength(home).toFixed(0)}</bdi></span></div>
+        <div class="mid"><div class="vsx">VS</div><span class="muted" style="font-size:12px">${fx.home ? 'משחק בית' : 'משחק חוץ'}</span></div>
+        <div class="team">${crestImg(away, 76)}<b>${escapeHtml(away.name)}</b><span class="muted" style="font-size:12px">דירוג <bdi class="num">${teamStrength(away).toFixed(0)}</bdi></span></div>
+      </div>
+      <div class="row"><b style="font-size:13px">המדים שלי:</b>
+        <button class="kit-btn ${career.selectedKit === 'home' ? 'selected' : ''}" data-kit="home">${kitSwatch(club.homeColor, club.homeShorts, 26)} בית</button>
+        <button class="kit-btn ${career.selectedKit === 'away' ? 'selected' : ''}" data-kit="away">${kitSwatch(club.awayColor, club.awayShorts, 26)} חוץ</button>
+        <span class="sp"></span><b style="font-size:13px">היריבה:</b>
+        <select id="opp-kit" style="width:auto;min-height:36px;padding:5px 10px"><option value="auto" ${career.opponentKit === 'auto' ? 'selected' : ''}>אוטומטי</option><option value="home" ${career.opponentKit === 'home' ? 'selected' : ''}>בית</option><option value="away" ${career.opponentKit === 'away' ? 'selected' : ''}>חוץ</option></select>
+        ${kitSwatch(kits.theirs.shirt, kits.theirs.shorts, 26)}
+      </div>
+      ${kits.autoSwitched || kits.alt ? `<div class="banner warn" style="padding:7px 12px;font-size:13px">⚠️ ${kits.alt ? 'הצבעים קרובים מדי, היריבה תשחק במדים חלופיים' : 'החלפה אוטומטית של מדי היריבה למניעת התנגשות צבעים'}</div>` : ''}
+      ${benched ? `<div class="banner warn">🪑 ירדת לספסל. כדי לחזור להרכב צריך לעבור משחק מבחן: תיקו או ניצחון וכושר של 45% ומעלה.</div>` : ''}
+      <div class="row">
+        ${benched ? `<button class="btn btn-gold btn-lg" id="btn-play" ${isToday ? '' : 'disabled'}>🎯 שחק משחק מבחן</button>` : `<button class="btn btn-primary btn-lg" id="btn-play" ${isToday ? '' : 'disabled'}>▶ שחק ${fx.comp === 'ucl' ? 'בגביע האלופות' : fx.comp === 'cwc' ? 'במונדיאל' : 'משחק ליגה'}</button>`}
+        <button class="btn btn-ghost" id="btn-skip" ${isToday ? '' : 'disabled'}>🎲 ${benched ? 'דלג על המבחן' : 'דילוג (סימולציה)'}</button>
+        <span class="sp"></span>
+        <button class="btn btn-ghost" id="btn-day" ${isToday ? 'disabled' : ''}>+יום</button>
+        <button class="btn btn-blue" id="btn-jump" ${isToday ? 'disabled' : ''}>⏭ קפוץ למשחק הבא</button>
+      </div>
+    </div>`;
+  }
+  const hist = career.matchHistory.slice(0, 8);
+  const histHtml = hist.length ? hist.map((h) => `<div class="hist-row"><span class="res ${h.res}">${h.res === 'W' ? 'נ' : h.res === 'D' ? 'ת' : 'ה'}</span><span><b>${escapeHtml(h.home)}</b> <span class="muted">נגד</span> <b>${escapeHtml(h.away)}</b><br><span class="muted" style="font-size:12px">${escapeHtml(h.comp)} • ${escapeHtml(C.dayLabel(h.day))}</span></span><bdi class="num" style="font-weight:900;font-size:17px">${escapeHtml(h.score)}${h.pens ? ` <small class="muted">(פנ׳ ${escapeHtml(h.pens)})</small>` : ''}</bdi></div>`).join('') : '<p class="muted">עוד לא שוחקו משחקים העונה.</p>';
+  let side = '';
+  if (career.mode === 'player') {
+    const p = me();
+    const avg = career.playerRatingCount ? (career.playerRatingSum / career.playerRatingCount).toFixed(1) : '—';
+    const mood = career.playerForm >= 75 ? '😄 מצוין' : career.playerForm >= 50 ? '🙂 טוב' : career.playerForm >= 35 ? '😐 מתוח' : '😟 מתוסכל';
+    side = `<div class="card"><h3>💪 כושר ומצב רוח</h3><div class="row"><b>כושר</b><span class="sp"></span><bdi class="num" style="font-weight:900">${career.playerForm}%</bdi></div><div class="meter" style="margin:6px 0 12px"><i style="width:${career.playerForm}%;background-position:${-career.playerForm * 2}px 0"></i></div>
+      <div class="row" style="font-size:14px"><span>מצב רוח: <b>${mood}</b></span><span class="sp"></span><span>ממוצע ציונים <bdi class="num"><b>${avg}</b></bdi></span></div>
+      <div class="row" style="font-size:14px;margin-top:6px"><span>⚽ <bdi class="num">${career.stats.goals}</bdi> שערים</span><span>🅰️ <bdi class="num">${career.stats.assists}</bdi> בישולים</span><span>👕 <bdi class="num">${career.stats.apps}</bdi> הופעות</span></div>
+      <div class="row" style="font-size:13px;margin-top:8px"><span class="chip ${career.playerBenched ? 'r' : 'g'}">${career.playerBenched ? 'בספסל' : 'בהרכב הפותח'}</span><span class="chip b">${escapeHtml(POS_HE[p.pos])} • מספר <bdi class="num">${p.num}</bdi></span></div></div>`;
+  } else {
+    side = `<div class="card"><h3>🎯 יעדי ההנהלה</h3>${career.objectives.map((o) => `<div class="obj ${o.done ? 'done' : ''}"><i>${o.done ? '✓' : ''}</i><span>${escapeHtml(o.text)}${o.id === 'profit' ? ` <span class="muted">(<bdi class="num">${money(o.progress || 0)}</bdi>)</span>` : o.id === 'table' && o.progress ? ` <span class="muted">(מקום <bdi class="num">${o.progress}</bdi>)</span>` : ''}</span></div>`).join('')}
+      <div class="row" style="margin-top:10px"><b>מוראל חדר ההלבשה</b><span class="sp"></span><bdi class="num">${career.morale}</bdi></div><div class="meter" style="margin-top:6px"><i style="width:${career.morale}%;background-position:${-career.morale * 2}px 0"></i></div></div>`;
+  }
+  const trophies = career.trophies.length ? `<div class="card"><h3>🏆 ארון התארים</h3>${career.trophies.map((t) => `<div class="champ" style="margin-bottom:6px">🏆 ${escapeHtml(t.name)} <span class="muted">עונה <bdi class="num">${t.season}</bdi></span></div>`).join('')}</div>` : '';
+  v.innerHTML = `<div class="cols-2"><div class="grid">${next}<div class="card"><h3>📜 8 התוצאות האחרונות</h3><div class="history">${histHtml}</div></div></div><div class="grid">${side}${trophies}<div class="card"><h3>📰 חדשות</h3><div class="news">${career.news.slice(0, 12).map((n) => `<div><span class="muted" style="font-size:11.5px">${escapeHtml(C.dayLabel(n.day))}</span> • ${escapeHtml(n.text)}</div>`).join('')}</div></div></div></div>`;
+
+  $$('[data-kit]', v).forEach((b) => b.addEventListener('click', () => { career.selectedKit = b.dataset.kit; sfx('click'); refresh(); }));
+  const ok = $('#opp-kit', v); if (ok) ok.addEventListener('change', () => { career.opponentKit = ok.value; refresh(); });
+  const day = $('#btn-day', v); if (day) day.addEventListener('click', () => { const r = C.advanceDay(career); if (!r.ok) toast(r.reason === 'match' ? 'יש משחק היום. שחק או דלג.' : 'העונה הסתיימה', 'err'); refresh(); });
+  const jump = $('#btn-jump', v); if (jump) jump.addEventListener('click', () => { C.jumpToNextMatch(career); sfx('click'); refresh(); });
+  const play = $('#btn-play', v); if (play) play.addEventListener('click', () => { unlock(); hooks.playMatch && hooks.playMatch(fx); });
+  const skip = $('#btn-skip', v); if (skip) skip.addEventListener('click', () => doSkip(fx));
+  const ns = $('#btn-newseason', v); if (ns) ns.addEventListener('click', doNewSeason);
+}
+
+function doSkip(fx) {
+  let out;
+  if (career.mode === 'player' && career.playerBenched) { out = C.simBenchedLeagueMatch(career, fx); toast(`הקבוצה שיחקה בלעדיך: ${out.my}-${out.op}`); }
+  else {
+    out = C.skipUserMatch(career, fx);
+    const pens = out.pens ? ` (פנדלים ${fx.home ? out.pens[0] : out.pens[1]}-${fx.home ? out.pens[1] : out.pens[0]})` : '';
+    showResultModal(fx, out.my, out.op, out, pens);
+  }
+  afterMatch(out);
+  refresh();
+}
+
+export function afterMatch(out) {
+  if (career.mode === 'manager' && Math.random() < 0.35) setTimeout(pressConference, 300);
+}
+
+export function showResultModal(fx, my, op, out, pensText = '') {
+  const club = C.squadOf(career), opp = career.clubs[fx.opponent];
+  const resHe = out.res === 'W' ? 'ניצחון! 🎉' : out.res === 'D' ? 'תיקו' : 'הפסד';
+  openModal(`<h2>${resHe}</h2><div class="result-score"><div class="grid" style="justify-items:center">${crestImg(club, 54)}<b>${escapeHtml(club.name)}</b></div><div class="big">${my} - ${op}</div><div class="grid" style="justify-items:center">${crestImg(opp, 54)}<b>${escapeHtml(opp.name)}</b></div></div>${pensText ? `<p class="muted" style="text-align:center">${escapeHtml(pensText)}</p>` : ''}
+    ${career.mode === 'manager' ? `<p>💰 פרס כספי: <b><bdi class="num">${money(out.reward)}</bdi></b></p>` : `<p>💪 שינוי כושר: <b><bdi class="num">${out.formDelta > 0 ? '+' : ''}${out.formDelta}</bdi></b>${out.rating ? ` • ציון: <b><bdi class="num">${out.rating}</bdi></b>` : ''}</p>`}
+    ${out.notes.map((n) => `<p class="banner info" style="margin:6px 0">${escapeHtml(n)}</p>`).join('')}
+    <div class="foot"><button class="btn btn-primary" data-close>המשך</button></div>`);
+}
+
+function pressConference() {
+  const app = $('#app');
+  if (!app || app.classList.contains('hidden') || !career) return;
+  const q = C.PRESS_QUESTIONS[Math.floor(Math.random() * C.PRESS_QUESTIONS.length)];
+  const md = openModal(`<h2>🎤 מסיבת עיתונאים</h2><p style="font-size:16px"><b>כתב:</b> ${escapeHtml(q.q)}</p><div class="grid" style="gap:8px">${q.a.map((a, i) => `<button class="btn btn-ghost" data-ans="${i}" style="justify-content:flex-start;white-space:normal;text-align:start">${escapeHtml(a[0])}</button>`).join('')}</div>`);
+  $$('[data-ans]', md.m).forEach((b) => b.addEventListener('click', () => {
+    const d = q.a[+b.dataset.ans][1];
+    career.morale = clamp(career.morale + d, 10, 100);
+    md.close();
+    toast(d >= 0 ? `השחקנים אהבו את התשובה. מוראל +${d}` : `התשובה עוררה מתח בחדר ההלבשה. מוראל ${d}`, d >= 0 ? 'ok' : 'err');
+    refresh();
+  }));
+}
+
+async function doNewSeason() {
+  const ok = await confirmBox('עונה חדשה', 'כל המשחקים שנותרו בעולם יסומלצו, השחקנים יתבגרו והעונה הבאה תתחיל.', { ok: 'יאללה, עונה חדשה' });
+  if (!ok) return;
+  C.finishRemaining(career);
+  const res = C.newSeason(career);
+  sfx('reveal');
+  openModal(`<h2>🌟 עונה <bdi class="num">${career.season}</bdi> מתחילה</h2><p>סיימת את העונה הקודמת במקום <b><bdi class="num">${res.myPos}</bdi></b>.</p><div class="grid" style="gap:6px">${LEAGUE_KEYS.map((lk) => `<div class="champ" style="padding:8px 12px">🏆 ${escapeHtml(LEAGUES[lk].name)}: ${escapeHtml(res.summary[lk] || '')}</div>`).join('')}</div><div class="foot"><button class="btn btn-primary" data-close>קדימה</button></div>`);
+  refresh();
+}
+
+// ===================== הרכב =====================
+function fut(p, club, { slotIdx = null, bench = false } = {}) {
+  const tier = cardTier(p);
+  const labels = p.pos === 'GK' ? STAT_LABELS_GK : STAT_LABELS;
+  const stars = Math.max(1, Math.min(5, Math.round((p.ovr - 55) / 8)));
+  const kitShirt = career.selectedKit === 'away' ? club.awayColor : club.homeColor;
+  return `<div class="fut ${tier} ${lineupSel && lineupSel.id === p.id ? 'sel' : ''}" data-pid="${p.id}" ${slotIdx != null ? `data-slot="${slotIdx}"` : ''} title="${escapeHtml(p.name)} • ${escapeHtml(TIER_HE[tier])}">
+    ${p.isUser ? '<span class="badge-u">אתה</span>' : ''}
+    <div class="top"><div><div class="ovr">${p.ovr}</div><div class="pos">${p.pos}</div></div></div>
+    <div class="face">${portraitHtml(p, kitShirt)}</div>
+    <button class="cam" data-cam="${p.id}" aria-label="העלאת תמונת פנים">📷</button>
+    ${p.styles && p.styles.length ? `<div class="pstyle">${p.styles.map((s) => `<span title="${escapeHtml(PLAYSTYLES[s]?.name || '')}">${PLAYSTYLES[s]?.icon || ''}</span>`).join('')}</div>` : ''}
+    <div style="grid-row:3"></div>
+    <div class="nm">${escapeHtml(p.name.split(' ').slice(-1)[0])}</div>
+    <div class="st">${p.stats.map((s, i) => `<span><b>${s}</b> ${labels[i]}</span>`).join('')}</div>
+    <div class="stam"><i style="width:${p.stamina ?? 100}%;background:${(p.stamina ?? 100) < 60 ? '#f59e0b' : '#22c55e'}"></i></div>
+  </div>`;
+}
+
+function chemistry(club) {
+  const lp = lineupPlayers(club);
+  let links = 0;
+  for (let i = 0; i < lp.length; i++) for (let j = i + 1; j < lp.length; j++) if (lp[i].nation === lp[j].nation) links++;
+  const posOk = lp.filter((p, i) => p.pos === FORMATION_433[i] || (FORMATION_433[i] === 'CM' && ['CDM', 'CAM'].includes(p.pos)) || (FORMATION_433[i] === 'CDM' && p.pos === 'CM')).length;
+  return clamp(Math.round(62 + posOk * 2.4 + Math.min(10, links * 0.6)), 40, 100);
+}
+
+function viewLineup(v) {
+  const club = C.squadOf(career);
+  const lp = lineupPlayers(club);
+  const bench = club.players.filter((p) => !club.lineup.includes(p.id)).sort((a, b) => b.ovr - a.ovr);
+  const avg = teamStrength(club).toFixed(1);
+  const locked = career.mode === 'player';
+  v.innerHTML = `<div class="card">
+    <div class="lineup-top"><span class="chip g">מערך <bdi class="num">4-3-3</bdi></span><span class="chip b">דירוג ממוצע <bdi class="num">${avg}</bdi></span><span class="chip y">כימיה <bdi class="num">${chemistry(club)}</bdi></span><span class="sp"></span>
+      <button class="kit-btn ${career.selectedKit === 'home' ? 'selected' : ''}" data-kit="home">${kitSwatch(club.homeColor, club.homeShorts, 24)} בית</button>
+      <button class="kit-btn ${career.selectedKit === 'away' ? 'selected' : ''}" data-kit="away">${kitSwatch(club.awayColor, club.awayShorts, 24)} חוץ</button></div>
+    <p class="muted" style="margin:0 0 10px;font-size:13.5px">${locked ? '🔒 בקריירת שחקן ההרכב נקבע על ידי המאמן.' : 'לחיצה כפולה על שחקן ואז לחיצה כפולה על שחקן אחר מחליפה ביניהם (גם מהספסל). 📷 מעלה תמונת פנים.'}</p>
+    <div class="pitch2d"><div class="lines"></div><div class="half"></div><div class="circle"></div><div class="box t"></div><div class="box b"></div>
+      ${lp.map((p, i) => `<div class="slot" style="left:${SLOT_XY[i][0]}%;top:${SLOT_XY[i][1]}%">${fut(p, club, { slotIdx: i })}</div>`).join('')}
+    </div></div>
+    <div class="card" style="margin-top:14px"><h3>🪑 ספסל ומחליפים <span class="muted" style="font-size:13px">(<bdi class="num">${bench.length}</bdi>)</span></h3><div class="bench">${bench.map((p) => fut(p, club, { bench: true })).join('')}</div></div>
+    <input type="file" accept="image/*" id="photo-in" class="hidden">`;
+  $$('[data-kit]', v).forEach((b) => b.addEventListener('click', () => { career.selectedKit = b.dataset.kit; refresh(); }));
+  const fileIn = $('#photo-in', v);
+  let photoTarget = null;
+  $$('[data-cam]', v).forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); photoTarget = club.players.find((p) => p.id === b.dataset.cam); fileIn.value = ''; fileIn.click(); }));
+  fileIn.addEventListener('change', async () => {
+    const f = fileIn.files[0];
+    if (!f || !photoTarget) return;
+    try { const url = await cropImageFile(f); savePhoto(photoTarget.name, url); toast('התמונה נשמרה', 'ok'); refresh(); } catch (e) { toast('לא הצלחתי לקרוא את התמונה', 'err'); }
+  });
+  // לחיצה כפולה (כולל מגע) להחלפה
+  const lastTap = {};
+  $$('.fut', v).forEach((card) => card.addEventListener('click', (e) => {
+    if (e.target.closest('.cam')) return;
+    const id = card.dataset.pid;
+    const now = performance.now();
+    const isDouble = lastTap[id] && now - lastTap[id] < 380;
+    lastTap[id] = now;
+    if (!isDouble) return;
+    if (locked) { toast('בקריירת שחקן ההרכב נעול', 'err'); return; }
+    if (!lineupSel) { lineupSel = { id }; sfx('click'); refresh(); return; }
+    if (lineupSel.id === id) { lineupSel = null; refresh(); return; }
+    const a = lineupSel.id, b = id;
+    const ia = club.lineup.indexOf(a), ib = club.lineup.indexOf(b);
+    if (ia >= 0 && ib >= 0) { club.lineup[ia] = b; club.lineup[ib] = a; }
+    else if (ia >= 0) club.lineup[ia] = b;
+    else if (ib >= 0) club.lineup[ib] = a;
+    else { lineupSel = { id }; refresh(); return; }
+    lineupSel = null; sfx('coin'); toast('השחקנים הוחלפו', 'ok'); refresh();
+  }));
+}
+
+// ===================== טבלאות =====================
+function viewLeague(v) {
+  const views = [...LEAGUE_KEYS.map((k) => [k, LEAGUES[k].short]), ['ucl', 'גביע האלופות'], ['cwc', 'מונדיאל המועדונים']];
+  if (!views.some((x) => x[0] === leagueView)) leagueView = career.league;
+  let body = '';
+  if (LEAGUES[leagueView]) {
+    const rows = C.sortedTable(career, leagueView);
+    body = `<div class="scroll"><table class="tbl"><thead><tr><th>#</th><th style="text-align:start">מועדון</th><th>מש׳</th><th>נ׳</th><th>ת׳</th><th>ה׳</th><th class="hide-sm">שערים</th><th>הפרש</th><th>נק׳</th></tr></thead><tbody>${rows.map((r, i) => {
+      const c = career.clubs[r.name];
+      return `<tr class="${r.name === career.club ? 'mine' : ''} ${i < 3 ? 'zone-ucl' : ''}"><td><bdi class="num">${i + 1}</bdi></td><td class="tname"><span class="t">${crestImg(c, 24)}${escapeHtml(r.name)}</span></td><td><bdi class="num">${r.p}</bdi></td><td><bdi class="num">${r.w}</bdi></td><td><bdi class="num">${r.d}</bdi></td><td><bdi class="num">${r.l}</bdi></td><td class="hide-sm"><bdi class="num">${r.gf}:${r.ga}</bdi></td><td><bdi class="num">${r.gd > 0 ? '+' : ''}${r.gd}</bdi></td><td><bdi class="num" style="font-weight:900">${r.pts}</bdi></td></tr>`;
+    }).join('')}</tbody></table></div>`;
+  } else {
+    const b = career.brackets[leagueView];
+    body = `${b.champion ? `<div class="champ" style="margin-bottom:12px">${crestImg(career.clubs[b.champion], 32)} 🏆 האלופה: ${escapeHtml(b.champion)}</div>` : ''}
+      <div class="bracket">${b.rounds.map((round, ri) => `<div class="b-col"><h4>${C.ROUND_HE[ri]} • ${escapeHtml(C.dayLabel(b.days[ri]))}</h4>${(round.length ? round : Array.from({ length: 8 >> ri }, () => null)).map((t) => tieHtml(t)).join('')}</div>`).join('')}</div>`;
+  }
+  const canNew = !C.nextFixture(career);
+  v.innerHTML = `<div class="card"><div class="subtabs">${views.map(([k, l]) => `<button class="btn btn-sm ${leagueView === k ? (k === 'ucl' ? 'btn-blue' : k === 'cwc' ? 'btn-gold' : 'btn-primary') : 'btn-ghost'}" data-lv="${k}">${escapeHtml(l)}</button>`).join('')}<span class="sp"></span><button class="btn btn-gold btn-sm" id="btn-ns" ${canNew ? '' : 'disabled'} title="${canNew ? '' : 'זמין כשכל המשחקים שלך בעונה שוחקו'}">🌟 עונה חדשה</button></div>
+    <h3>${LEAGUES[leagueView] ? escapeHtml(LEAGUES[leagueView].name) : escapeHtml(career.brackets[leagueView].label)}</h3>${body}</div>`;
+  $$('[data-lv]', v).forEach((b) => b.addEventListener('click', () => { leagueView = b.dataset.lv; career.tableView = leagueView; sfx('click'); renderView(); }));
+  const ns = $('#btn-ns', v); if (ns) ns.addEventListener('click', doNewSeason);
+}
+
+function tieHtml(t) {
+  if (!t) return `<div class="tie tbd"><div class="tm"><span></span><span class="muted">טרם נקבע</span><span></span></div><div class="tm"><span></span><span class="muted">טרם נקבע</span><span></span></div></div>`;
+  const row = (name, score, pen) => {
+    const c = career.clubs[name];
+    return `<div class="tm ${t.winner === name ? 'win' : ''} ${name === career.club ? 'mine' : ''}">${c ? crestImg(c, 20) : '<span></span>'}<span>${escapeHtml(name)}</span><bdi class="num">${score == null ? '' : score}${pen != null ? ` (${pen})` : ''}</bdi></div>`;
+  };
+  return `<div class="tie">${row(t.h, t.hs, t.pens ? t.pens[0] : null)}${row(t.a, t.as, t.pens ? t.pens[1] : null)}</div>`;
+}
+
+// ===================== לוח שנה =====================
+function viewCalendar(v) {
+  const m = career.calendarMonthIdx;
+  const first = C.firstDayOfMonth(m);
+  const n = C.daysInMonth(m);
+  const offset = C.weekdayOf(first);
+  const fxByDay = {};
+  career.fixtures.forEach((f) => { fxByDay[f.day] = f; });
+  const cells = [];
+  for (let i = 0; i < offset; i++) cells.push('<div class="cday empty"></div>');
+  for (let d = 0; d < n; d++) {
+    const day = first + d;
+    const f = fxByDay[day];
+    const cls = ['cday'];
+    if (f) cls.push(COMPS[f.comp].cls);
+    if (day === career.day) cls.push('today');
+    if (day < career.day) cls.push('past');
+    let ev = '';
+    if (f) ev = `<span class="ev">${f.home ? '🏠' : '✈️'} ${escapeHtml(f.opponent)}</span>${f.score ? `<span class="sc num">${escapeHtml(f.score)}</span>` : ''}`;
+    cells.push(`<div class="${cls.join(' ')}" ${f ? `data-fday="${day}"` : ''}><span class="d">${d + 1}</span>${ev}</div>`);
+  }
+  v.innerHTML = `<div class="card"><div class="cal-head"><button class="btn btn-ghost btn-sm" id="cal-prev" ${m === 0 ? 'disabled' : ''}>→ חודש קודם</button><h3>${C.MONTHS_HE[m]} <bdi class="num">${C.YEAR}</bdi></h3><button class="btn btn-ghost btn-sm" id="cal-next" ${m === 11 ? 'disabled' : ''}>חודש הבא ←</button><span class="sp"></span><button class="btn btn-ghost btn-sm" id="cal-day">+יום</button><button class="btn btn-blue btn-sm" id="cal-jump">⏭ קפוץ למשחק הבא</button></div>
+    <div class="cal">${C.DAYS_HE.map((d) => `<div class="dn">${d}</div>`).join('')}${cells.join('')}</div>
+    <div class="legend"><span><i style="background:#22c55e"></i>היום</span><span><i style="background:#2563eb"></i>ליגה</span><span><i style="background:#38bdf8;box-shadow:0 0 8px #38bdf8"></i>גביע האלופות</span><span><i style="background:#facc15"></i>מונדיאל המועדונים</span><span>📍 ${escapeHtml(C.windowLabel(career.day))}</span></div></div>`;
+  $('#cal-prev', v).addEventListener('click', () => { career.calendarMonthIdx = Math.max(0, m - 1); renderView(); });
+  $('#cal-next', v).addEventListener('click', () => { career.calendarMonthIdx = Math.min(11, m + 1); renderView(); });
+  $('#cal-day', v).addEventListener('click', () => { const r = C.advanceDay(career); if (!r.ok) toast(r.reason === 'match' ? 'יש משחק היום. עבור ללשונית המשחק.' : 'העונה הסתיימה', 'err'); refresh(); });
+  $('#cal-jump', v).addEventListener('click', () => { C.jumpToNextMatch(career); refresh(); });
+  $$('[data-fday]', v).forEach((c) => c.addEventListener('click', () => { const f = fxByDay[+c.dataset.fday]; toast(`${f.compLabel}: ${f.home ? 'בית' : 'חוץ'} מול ${f.opponent}${f.score ? ' • ' + f.score : ''}`); }));
+}
+
+// ===================== שוק =====================
+function prow(p, extra, clubName) {
+  const tier = cardTier(p);
+  return `<div class="prow"><div class="av">${portraitHtml(p)}</div><div><div class="nm">${escapeHtml(p.name)} ${p.onLoan ? '<span class="chip o">בהשאלה</span>' : ''}${p.youth ? '<span class="chip g">נוער</span>' : ''}</div><div class="meta"><span>${escapeHtml(POS_HE[p.pos] || p.pos)}</span><span>גיל <bdi class="num">${p.age}</bdi></span><span>${escapeHtml(NATIONS[p.nation] || '')}</span>${clubName ? `<span>${escapeHtml(clubName)}</span>` : ''}<span>שווי <bdi class="num">${money(p.valueM)}</bdi></span><span>פוט׳ <bdi class="num">${p.pot}</bdi></span>${(p.styles || []).map((s) => `<span class="chip y" style="padding:0 7px">${escapeHtml(PLAYSTYLES[s]?.name || '')}</span>`).join('')}</div></div><div class="ovr-badge ${tier}">${p.ovr}</div><div>${extra}</div></div>`;
+}
+
+function viewMarket(v) {
+  const open = C.transferWindowOpen(career.day);
+  const club = C.squadOf(career);
+  const sub = marketState.sub;
+  let list = [];
+  if (sub === 'market') list = C.allMarketPlayers(career).map(({ p, club: cn }) => ({ p, cn }));
+  else if (sub === 'squad') list = club.players.filter((p) => !p.isUser).map((p) => ({ p, cn: null }));
+  else if (sub === 'free') list = career.freeAgents.map((p) => ({ p, cn: 'שחקן חופשי' }));
+  else if (sub === 'loans') list = club.players.filter((p) => p.onLoan).map((p) => ({ p, cn: null }));
+  const q = marketState.q.trim();
+  if (q) list = list.filter(({ p, cn }) => p.name.includes(q) || (cn || '').includes(q));
+  if (marketState.pos) list = list.filter(({ p }) => p.pos === marketState.pos);
+  list.sort((a, b) => b.p.ovr - a.p.ovr);
+  const total = list.length;
+  list = list.slice(0, 60);
+  const btn = ({ p, cn }) => {
+    if (sub === 'market') return `<button class="btn btn-blue btn-sm" data-buy="${p.id}" data-from="${escapeHtml(cn)}" ${open ? '' : 'disabled'}>קנה</button>`;
+    if (sub === 'squad') return `<button class="btn btn-gold btn-sm" data-sell="${p.id}" ${open && club.players.length > 11 ? '' : 'disabled'}>מכור</button>`;
+    if (sub === 'free') return `<button class="btn btn-primary btn-sm" data-free="${p.id}">החתם</button>`;
+    if (sub === 'loans') { const l = career.loans.find((x) => x.id === p.id); return `<button class="btn btn-gold btn-sm" data-opt="${p.id}">מימוש אופציה <bdi class="num">${money(l ? l.optionM : 0)}</bdi></button>`; }
+    return '';
+  };
+  v.innerHTML = `<div class="grid">
+    <div class="banner ${open ? 'ok' : 'warn'}">${open ? '🟢' : '🔒'} ${escapeHtml(C.windowLabel(career.day))}. ${open ? '' : 'שחקנים חופשיים אפשר להחתים בכל זמן.'}<span class="sp"></span><span>תקציב: <b><bdi class="num">${money(career.budgetM)}</bdi></b> • סגל: <b><bdi class="num">${club.players.length}</bdi></b> שחקנים</span></div>
+    <div class="card"><div class="subtabs">${[['market', '🌍 שוק עולמי'], ['squad', '📤 מכירת שחקנים'], ['free', '🆓 שחקנים חופשיים'], ['loans', '🔁 השאלות']].map(([k, l]) => `<button class="btn btn-sm ${sub === k ? 'btn-primary' : 'btn-ghost'}" data-sub="${k}">${l}</button>`).join('')}</div>
+    <div class="filters"><input type="text" id="mk-q" placeholder="חיפוש חופשי לפי שם או מועדון" value="${escapeHtml(marketState.q)}"><select id="mk-pos"><option value="">כל העמדות</option>${POSITIONS.map((p) => `<option value="${p}" ${marketState.pos === p ? 'selected' : ''}>${POS_HE[p]} (${p})</option>`).join('')}</select><span class="muted" style="align-self:center;font-size:13px"><bdi class="num">${total}</bdi> תוצאות</span></div>
+    ${sub === 'squad' ? '<p class="muted" style="margin-top:0;font-size:13px">חייבים להשאיר לפחות 11 שחקנים בסגל.</p>' : ''}
+    <div class="plist">${list.length ? list.map((x) => prow(x.p, btn(x), x.cn)).join('') : '<p class="muted">לא נמצאו שחקנים.</p>'}</div></div></div>`;
+  $$('[data-sub]', v).forEach((b) => b.addEventListener('click', () => { marketState.sub = b.dataset.sub; renderView(); }));
+  const qi = $('#mk-q', v);
+  qi.addEventListener('input', () => { marketState.q = qi.value; const pos = qi.selectionStart; renderView(); const n = $('#mk-q'); n.focus(); n.setSelectionRange(pos, pos); });
+  $('#mk-pos', v).addEventListener('change', (e) => { marketState.pos = e.target.value; renderView(); });
+  const done = () => refresh();
+  $$('[data-buy]', v).forEach((b) => b.addEventListener('click', () => {
+    const from = b.dataset.from;
+    const p = from === 'סקאוטינג' ? career.scoutPool.find((x) => x.id === b.dataset.buy) : career.clubs[from].players.find((x) => x.id === b.dataset.buy);
+    openNegotiation(career, { kind: 'buy', player: p, fromClub: from, onDone: done });
+  }));
+  $$('[data-sell]', v).forEach((b) => b.addEventListener('click', () => openNegotiation(career, { kind: 'sell', player: club.players.find((x) => x.id === b.dataset.sell), onDone: done })));
+  $$('[data-free]', v).forEach((b) => b.addEventListener('click', () => openNegotiation(career, { kind: 'free', player: career.freeAgents.find((x) => x.id === b.dataset.free), onDone: done })));
+  $$('[data-opt]', v).forEach((b) => b.addEventListener('click', () => { const r = C.exerciseLoanOption(career, b.dataset.opt); toast(r.ok ? 'האופציה מומשה, השחקן שלך לצמיתות' : 'אין מספיק תקציב', r.ok ? 'ok' : 'err'); refresh(); }));
+}
+
+// ===================== הצעות =====================
+function viewOffers(v) {
+  const c = career.playerContract;
+  const offers = career.playerOffers;
+  v.innerHTML = `<div class="cols-2"><div class="grid"><div class="card"><h3>📝 החוזה הפעיל</h3><div class="pcard-data"><span>מועדון</span><b>${escapeHtml(c.club)}</b><span>שכר שנתי</span><b><bdi class="num">${money(c.salaryM)}</bdi></b><span>שנים שנותרו</span><b><bdi class="num">${c.yearsLeft}</bdi></b><span>שכר שבועי</span><b><bdi class="num">€${Math.round((c.salaryM / 52) * 1000)}K</bdi></b></div></div>
+    <div class="card"><h3>📩 הצעות מקבוצות</h3>${offers.length ? offers.map((o) => {
+      const cl = career.clubs[o.club];
+      return `<div class="offer ${o.declined ? 'declined' : ''}" style="margin-bottom:10px"><div class="row">${crestImg(cl, 44)}<div><b style="font-size:16px">${escapeHtml(o.club)}</b><div class="muted" style="font-size:12.5px">${escapeHtml(LEAGUES[cl.league].name)} • המאמן ${escapeHtml(o.coach)}</div></div><span class="sp"></span>${o.declined ? '<span class="chip r">נדחתה</span>' : '<span class="chip b">חדשה</span>'}</div>
+        <div class="quote">“${escapeHtml(o.message)}”</div>
+        <div class="row"><span class="chip g">שכר <bdi class="num">${money(o.salaryM)}</bdi> לשנה</span><span class="chip y">חוזה ל-<bdi class="num">${o.years}</bdi> שנים</span></div>
+        ${o.declined ? '' : `<div class="row"><button class="btn btn-blue btn-sm" data-neg="${o.id}">🤝 משא ומתן</button><button class="btn btn-danger btn-sm" data-dec="${o.id}">דחייה</button></div>`}</div>`;
+    }).join('') : '<p class="muted">אין הצעות כרגע. משחקים טובים והעלאת הכושר מעל 70% יביאו הצעות מקבוצות עילית.</p>'}</div></div>
+    <div class="grid"><div class="card"><h3>💡 איך מקבלים הצעות?</h3><p class="muted" style="margin:0">ניצחונות מעלים את הכושר ב-10 עד 18 נקודות, תיקו מוסיף נקודה והפסד מוריד 12. כשהכושר גבוה, קבוצות גדולות מתחילות להתעניין.</p></div></div></div>`;
+  $$('[data-neg]', v).forEach((b) => b.addEventListener('click', () => {
+    const o = career.playerOffers.find((x) => x.id === b.dataset.neg);
+    openNegotiation(career, { kind: 'move', player: me(), offer: o, onDone: (ok) => { if (ok) { hooks.remount && hooks.remount(); } else refresh(); } });
+  }));
+  $$('[data-dec]', v).forEach((b) => b.addEventListener('click', () => { const o = career.playerOffers.find((x) => x.id === b.dataset.dec); o.declined = true; toast('ההצעה נדחתה'); refresh(); }));
+}
+
+// ===================== אקדמיה =====================
+function viewAcademy(v) {
+  const club = C.squadOf(career);
+  v.innerHTML = `<div class="card"><h3>🌱 אקדמיית הנוער</h3><p class="muted" style="margin-top:0">כל אימון עולה <bdi class="num">€1M</bdi> ומעלה את הדירוג בנקודה עד הפוטנציאל. קידום מעביר את השחקן לסגל הבוגר כקלף פרומו נוער.</p>
+    <div class="plist">${club.academy.map((p) => prow(p, `<div class="row" style="gap:6px"><button class="btn btn-blue btn-sm" data-train="${p.id}" ${p.ovr >= p.pot || career.budgetM < 1 ? 'disabled' : ''}>אימון €1M</button><button class="btn btn-primary btn-sm" data-promo="${p.id}">קדם לבוגרים</button></div>`)).join('') || '<p class="muted">אין כרגע כישרונות באקדמיה. עונה חדשה תביא כישרונות חדשים.</p>'}</div></div>`;
+  $$('[data-train]', v).forEach((b) => b.addEventListener('click', () => { const r = C.academyTrain(career, b.dataset.train); if (r.ok) sfx('coin'); else toast(r.reason === 'max' ? 'השחקן הגיע לפוטנציאל' : 'אין מספיק תקציב', 'err'); refresh(); }));
+  $$('[data-promo]', v).forEach((b) => b.addEventListener('click', () => { C.academyPromote(career, b.dataset.promo); sfx('reveal'); toast('השחקן קודם לסגל הבוגר!', 'ok'); refresh(); }));
+}
+
+// ===================== סקאוטינג =====================
+function viewScout(v) {
+  const open = C.transferWindowOpen(career.day);
+  const pool = career.scoutPool.filter((s) => !career.purchasedIds.includes(s.id));
+  v.innerHTML = `<div class="card"><h3>🔭 רשת הסקאוטינג</h3><p class="muted" style="margin-top:0">הסקאוטים מצאו כישרונות צעירים מכל העולם. תשלום של <bdi class="num">€2M</bdi> עד <bdi class="num">€3M</bdi> חושף את השחקן ופותח משא ומתן לרכישה.</p>
+    <div class="plist">${pool.map((s) => s.revealed ? prow(s, `<button class="btn btn-blue btn-sm" data-sbuy="${s.id}" ${open ? '' : 'disabled'}>משא ומתן</button>`, 'נחשף') : `<div class="prow"><div class="av" style="display:grid;place-items:center;font-size:22px;background:#1e1b4b">❓</div><div><div class="nm">${escapeHtml(s.codeName)}</div><div class="meta"><span>${escapeHtml(POS_HE[s.pos])}</span><span>גיל <bdi class="num">${s.age}</bdi></span><span>דירוג משוער <bdi class="num">${s.ovr - 3}–${s.ovr + 3}</bdi></span></div></div><div class="ovr-badge silver">?</div><div><button class="btn btn-blue btn-sm" data-reveal="${s.id}" ${career.budgetM < s.scoutCostM ? 'disabled' : ''}>חשוף <bdi class="num">€${s.scoutCostM}M</bdi></button></div></div>`).join('')}</div>
+    ${open ? '' : '<p class="banner warn" style="margin-top:10px">🔒 החלון סגור: אפשר לחשוף שחקנים, אבל לרכוש רק כשהחלון ייפתח.</p>'}</div>`;
+  $$('[data-reveal]', v).forEach((b) => b.addEventListener('click', () => { const r = C.scoutReveal(career, b.dataset.reveal); if (r.ok) { sfx('reveal'); toast(`נחשף: ${r.player.name}!`, 'ok'); } else toast('אין מספיק תקציב', 'err'); refresh(); }));
+  $$('[data-sbuy]', v).forEach((b) => b.addEventListener('click', () => openNegotiation(career, { kind: 'buy', player: career.scoutPool.find((x) => x.id === b.dataset.sbuy), fromClub: 'סקאוטינג', onDone: () => refresh() })));
+}
+
+// ===================== שיחה =====================
+function viewTalk(v) {
+  const qq = ['שכר', 'חוזה', 'דקות משחק', 'הרכב'];
+  v.innerHTML = `<div class="card"><h3>🗣️ שיחה עם ${escapeHtml(career.talkPartner)}</h3><div class="chat"><div class="chat-log" id="chat-log">${career.talkLog.map((m) => `<div class="msg ${m.sender}"><span class="au">${escapeHtml(m.author)}</span>${escapeHtml(m.text)}</div>`).join('')}</div>
+    <div><div class="quick-q">${qq.map((x) => `<button class="chip" data-q="${x}" style="cursor:pointer">${x}</button>`).join('')}</div><form class="chat-in" id="chat-form"><input type="text" id="chat-text" maxlength="240" placeholder="כתוב הודעה..." autocomplete="off"><button class="btn btn-primary" type="submit">שלח</button></form></div></div></div>`;
+  const log = $('#chat-log', v); log.scrollTop = 1e6;
+  const send = (text) => {
+    text = text.trim(); if (!text) return;
+    career.talkLog.push({ sender: 'user', author: career.name, text });
+    career.talkLog.push({ sender: 'npc', author: career.talkPartner, text: C.talkReply(career, text) });
+    career.talkLog = career.talkLog.slice(-60);
+    sfx('click'); save(); viewTalk(v); $('#chat-text').focus();
+  };
+  $('#chat-form', v).addEventListener('submit', (e) => { e.preventDefault(); send($('#chat-text', v).value); });
+  $$('[data-q]', v).forEach((b) => b.addEventListener('click', () => send('מה לגבי ' + b.dataset.q + '?')));
+}
+
+
+// ===================== אימונים =====================
+function viewTraining(v) {
+  const t = career.training || (career.training = { focus: 'balanced', intensity: 2, log: [] });
+  const club = C.squadOf(career);
+  const player = career.mode === 'player';
+  const list = (player ? club.players.filter((p) => p.isUser) : club.players.slice().sort((a, b) => ((b.pot || b.ovr) - b.ovr) - ((a.pot || a.ovr) - a.ovr))).slice(0, 14);
+  v.innerHTML = `<div class="card">
+    <h3>🏋️ ${player ? 'האימון האישי שלך' : 'תוכנית האימונים השבועית'}</h3>
+    <p class="muted" style="margin:0 0 10px;font-size:14px">${player ? 'בחר על מה להתאמן. אחרי כל משחק האימון מתקדם, ומשפר את היכולות שלך.' : 'בחר מיקוד ועצימות. אחרי כל משחק השחקנים מתאמנים: צעירים ושחקנים עם פוטנציאל משתפרים הכי מהר. אימון אינטנסיבי מעייף יותר.'}</p>
+    <b style="font-size:13px;color:#cbd5e1">מיקוד</b>
+    <div class="train-grid">${Object.entries(C.TRAINING_FOCUS).filter(([k]) => !(player && k === 'keepers')).map(([k, f]) => `<button class="train-opt ${t.focus === k ? 'on' : ''}" data-focus="${k}" aria-pressed="${t.focus === k}"><span class="ic">${f.icon}</span><b>${escapeHtml(f.label)}</b></button>`).join('')}</div>
+    <b style="font-size:13px;color:#cbd5e1;display:block;margin-top:12px">עצימות</b>
+    <div class="opt-row" style="margin-top:6px">${Object.entries(C.TRAINING_INTENSITY).map(([k, i]) => `<button class="opt ${String(t.intensity) === k ? 'on' : ''}" data-int="${k}" aria-pressed="${String(t.intensity) === k}">${escapeHtml(i.label)}${k === '3' ? ' 🔥' : ''}</button>`).join('')}</div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>📈 התקדמות</h3>
+    <div class="train-list">${list.map((p) => `<div class="prow"><div class="av">${portraitHtml(p)}</div><div><div class="nm">${escapeHtml(p.name)}</div><div class="muted" style="font-size:12.5px">${escapeHtml(POS_HE[p.pos] || p.pos)} • גיל <bdi class="num">${p.age}</bdi> • פוטנציאל <bdi class="num">${p.pot || p.ovr}</bdi></div></div><div class="train-bar" title="התקדמות לשיפור הבא"><i style="width:${Math.round(Math.min(1, p.trainProg || 0) * 100)}%"></i></div><b class="num">${p.ovr}</b></div>`).join('')}</div>
+  </div>
+  <div class="card" style="margin-top:14px"><h3>🗒️ יומן אימונים</h3>${(t.log || []).length ? `<ul class="log">${t.log.map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>` : '<p class="muted">עוד לא היו אימונים. אחרי המשחק הבא תראה כאן מי השתפר.</p>'}</div>`;
+  $$('[data-focus]', v).forEach((b) => b.addEventListener('click', () => { t.focus = b.dataset.focus; sfx('click'); refresh(); }));
+  $$('[data-int]', v).forEach((b) => b.addEventListener('click', () => { t.intensity = +b.dataset.int; sfx('click'); refresh(); }));
+}
+
+// ===================== חבילות (הקבוצה שלי) =====================
+function viewPacks(v) {
+  const club = C.squadOf(career);
+  const squad = club.players.slice().sort((a, b) => a.ovr - b.ovr);
+  v.innerHTML = `<div class="card"><h3>📦 חנות החבילות</h3>
+    <p class="muted" style="margin:0 0 10px;font-size:14px">כל חבילה נותנת שחקנים אמיתיים מכל הליגות. התקציב שלך: <b class="num">${money(career.budgetM)}</b>. מרוויחים כסף מניצחונות, מגביעים וממכירות.</p>
+    <div class="packs">${Object.entries(C.PACKS).map(([k, P]) => `<button class="pack ${P.cls}" data-pack="${k}" ${career.budgetM < P.price ? 'aria-disabled="true"' : ''}><span class="pk-ic">${P.icon}</span><b>${escapeHtml(P.label)}</b><span><bdi class="num">${P.n}</bdi> שחקנים • דירוג <bdi class="num">${P.min}-${P.max}+</bdi></span><span class="pk-price num">${money(P.price)}</span></button>`).join('')}</div>
+    <p class="muted" style="font-size:12.5px;margin:10px 0 0">נפתחו עד עכשיו: <bdi class="num">${career.packsOpened || 0}</bdi> חבילות • בסגל <bdi class="num">${club.players.length}</bdi>/40 שחקנים</p></div>
+  <div class="card" style="margin-top:14px"><h3>⚡ מכירה מהירה</h3><p class="muted" style="margin:0 0 8px;font-size:13.5px">מוכרים מיד ב-30% מהשווי. לניהול מחיר אמיתי מול קבוצה, אפשר למכור דרך לשונית השוק.</p>
+    <div class="qs-list">${squad.map((p) => `<div class="prow"><div class="av">${portraitHtml(p)}</div><div><div class="nm">${escapeHtml(p.name)} ${club.lineup.includes(p.id) ? '<span class="chip g">בהרכב</span>' : ''}</div><div class="muted" style="font-size:12.5px">${escapeHtml(p.pos)} • <bdi class="num">${p.ovr}</bdi></div></div><span class="sp"></span><button class="btn btn-ghost btn-sm" data-qs="${p.id}">מכור ב-<bdi class="num">${money(C.quickSellValue(p))}</bdi></button></div>`).join('')}</div></div>`;
+  $$('[data-pack]', v).forEach((b) => b.addEventListener('click', () => {
+    const kind = b.dataset.pack;
+    const res = C.openPack(career, kind);
+    if (!res.ok) { toast(res.reason, 'err'); return; }
+    save();
+    const best = res.players[0];
+    walkout(best);
+    setTimeout(() => {
+      const md = openModal(`<h2>${C.PACKS[kind].icon} ${escapeHtml(C.PACKS[kind].label)}</h2><div class="pack-reveal">${res.players.map((p) => `<div class="pr-item">${fut(p, club)}<b class="muted">${escapeHtml(p.realClub || '')}</b></div>`).join('')}</div><div class="foot"><button class="btn btn-primary" data-close>יופי! לסגל</button></div>`);
+      md.m.querySelectorAll('.cam').forEach((x) => x.remove());
+    }, 2600);
+    refresh();
+  }));
+  $$('[data-qs]', v).forEach((b) => b.addEventListener('click', async () => {
+    const p = club.players.find((q) => q.id === b.dataset.qs);
+    if (!p) return;
+    const ok = await confirmBox('מכירה מהירה', `למכור את ${p.name} מיד ב-${money(C.quickSellValue(p))}? אי אפשר לבטל.`, { ok: 'מכור', danger: true });
+    if (!ok) return;
+    const r = C.quickSell(career, p.id);
+    if (!r || !r.ok) { toast(r ? r.reason : 'לא הצלחתי', 'err'); return; }
+    sfx('coin'); toast(`נמכר ב-${money(r.value)}`, 'ok'); refresh();
+  }));
+}
