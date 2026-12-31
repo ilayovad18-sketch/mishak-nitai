@@ -76,7 +76,7 @@ function showEntry() {
       leaders: () => { go(); openLeaders(showEntry); },
       friends: () => { go(); openFriends(showEntry); },
       signin: () => { go(); openAuth(); },
-      continue: () => { if (latest) { stopMenuMusic(); openCareer(latest); } },
+      continue: () => { if (latest) openCareer(latest); },
       quickWith: (h, a, side, instant) => { go(); if (instant && h && a) startQuick({ h, a, side: side || 'home', ceremony: settings.ceremony !== false }); else showQuickMatch({ h, a, side }); },
     },
   });
@@ -596,7 +596,7 @@ async function playQuick(qc, fx, q, after = null) {
       onEnd: (res) => {
         root.remove();
         document.body.style.overflow = '';
-        matchRunning = false;
+        matchRunning = false; if (musicWanted && settings.sound) startMenuMusic();
         if (after) { after(res); return; }
         startBackdrop();
         if (res.aborted) { toast('יצאת מהמשחק'); return; }
@@ -612,14 +612,14 @@ async function playQuick(qc, fx, q, after = null) {
       },
     });
   } catch (e) {
-    root.remove(); document.body.style.overflow = ''; matchRunning = false;
+    root.remove(); document.body.style.overflow = ''; matchRunning = false; if (musicWanted && settings.sound) startMenuMusic();
     toast('לא הצלחתי לטעון את המשחק', 'err');
   }
 }
 
 // ===================== קריירה =====================
 function openCareer(career) {
-  stopMenuMusic();
+  if (musicWanted && settings.sound) { unlock(); startMenuMusic(); }
   // תיקון קריירות ישנות
   if (!career.look) career.look = { skin: 'tan', hair: 'short', boots: '#22c55e' };
   if (!career.news) career.news = [];
@@ -654,7 +654,7 @@ async function playMatch(fx) {
       onEnd: (res) => {
         root.remove();
         document.body.style.overflow = '';
-        matchRunning = false;
+        matchRunning = false; if (musicWanted && settings.sound) startMenuMusic();
         if (res.aborted) { toast('יצאת מהמשחק. המשחק לא נספר.'); renderShell(); return; }
         let out;
         if (trial) {
@@ -672,7 +672,7 @@ async function playMatch(fx) {
           out.notes.push(`בליגה הקבוצה שיחקה בלעדיך: ${league.my}-${league.op}`);
           out.rating = res.rating;
         } else {
-          out = C.recordUserResult(career, fx, res.my, res.op, { rating: res.rating, goals: res.userGoals, assists: res.userAssists, pens: res.pens, cards: res.cards });
+          out = C.recordUserResult(career, fx, res.my, res.op, { rating: res.rating, goals: res.userGoals, assists: res.userAssists, pens: res.pens, cards: res.cards, fitness: res.fitness });
         }
         save();
         Cloud.queueBackup(getCareer(), true);
@@ -687,7 +687,7 @@ async function playMatch(fx) {
     });
   } catch (e) {
     console.error(e);
-    root.remove(); document.body.style.overflow = ''; matchRunning = false;
+    root.remove(); document.body.style.overflow = ''; matchRunning = false; if (musicWanted && settings.sound) startMenuMusic();
     toast('לא הצלחתי לטעון את המשחק התלת-ממדי במכשיר הזה. אפשר לדלג בסימולציה.', 'err');
   }
 }
@@ -723,10 +723,10 @@ function openSettings() {
     <p class="muted" style="margin:0;font-size:12.5px">כל שינוי נשמר מיד במכשיר הזה. רמת הקושי של קריירה קיימת משתנה גם היא.</p>
   </div><div class="foot"><button class="btn btn-primary" data-close>סיום</button></div>`);
   const m = md.m;
-  $('#s-mode', m).value = settings.controlMode; $('#s-joy', m).value = settings.joystickSide; $('#s-size', m).value = settings.touchSize || 'normal'; $('#s-op', m).value = Math.round((settings.touchOpacity ?? 0.9) * 100);
+  $('#s-mode', m).value = settings.controlMode; $('#s-joy', m).value = settings.joystickSide; $('#s-size', m).value = settings.touchSize || 'normal'; $('#s-op', m).value = Math.round((settings.touchOpacity ?? 0.7) * 100);
   $('#s-diff', m).value = settings.difficulty; $('#s-q', m).value = settings.quality; $('#s-cam', m).value = settings.camera || 'broadcast'; $('#s-bc', m).value = settings.broadcast || 'modern'; $('#s-len', m).value = settings.matchLen || 'quick'; $('#s-cer', m).checked = settings.ceremony !== false; $('#s-big', m).checked = !!settings.bigText; $('#s-con', m).checked = !!settings.contrast; $('#s-rm', m).checked = !!settings.reduceMotion; $('#s-sound', m).checked = settings.sound; $('#s-comm', m).checked = settings.commentary;
   const upd = () => {
-    settings.controlMode = $('#s-mode', m).value; settings.joystickSide = $('#s-joy', m).value; settings.touchSize = $('#s-size', m).value; settings.touchOpacity = (+$('#s-op', m).value || 90) / 100;
+    settings.controlMode = $('#s-mode', m).value; settings.joystickSide = $('#s-joy', m).value; settings.touchSize = $('#s-size', m).value; settings.touchOpacity = (+$('#s-op', m).value || 70) / 100;
     settings.difficulty = $('#s-diff', m).value; settings.quality = $('#s-q', m).value; settings.camera = $('#s-cam', m).value; settings.broadcast = $('#s-bc', m).value; settings.matchLen = $('#s-len', m).value; settings.ceremony = $('#s-cer', m).checked; settings.bigText = $('#s-big', m).checked; settings.contrast = $('#s-con', m).checked; settings.reduceMotion = $('#s-rm', m).checked; settings.sound = $('#s-sound', m).checked; settings.commentary = $('#s-comm', m).checked;
     applySettings();
     const c = getCareer(); if (c && !$('#app').classList.contains('hidden')) { c.difficulty = settings.difficulty; save(); }
@@ -750,8 +750,32 @@ function openSettings() {
 }
 
 // ===================== אתחול =====================
-function boot() {
+// השתקה בנגיעה אחת, מכל מסך וגם מתוך המשחק
+function syncMuteFab() {
+  let b = document.getElementById('mute-fab');
+  if (!b) {
+    b = document.createElement('button'); b.id = 'mute-fab'; b.className = 'mute-fab';
+    b.addEventListener('click', () => document.dispatchEvent(new window.CustomEvent('app-mute')));
+    document.body.appendChild(b);
+  }
+  b.textContent = settings.sound ? '🔊' : '🔇';
+  b.setAttribute('aria-label', settings.sound ? 'השתקת כל הצלילים' : 'הפעלת הצלילים');
+  b.title = b.getAttribute('aria-label');
+}
+document.addEventListener('app-mute', () => {
+  settings.sound = !settings.sound;
   applySettings();
+  if (settings.sound) { unlock(); if (musicWanted && !document.body.classList.contains('in-match')) startMenuMusic(); }
+  syncMuteFab();
+  document.dispatchEvent(new window.CustomEvent('app-mute-changed', { detail: { on: settings.sound } }));
+  toast(settings.sound ? '🔊 הצלילים פועלים' : '🔇 כל הצלילים מושתקים', 'info');
+});
+
+function boot() {
+  // פעם אחת: עוצמות הקול חוזרות לברירת המחדל החדשה והשקטה יותר
+  if (!settings.audioV2) { settings.volumes = {}; settings.audioV2 = true; }
+  applySettings();
+  syncMuteFab();
   const hot = window.claude && window.claude.hot;
   const signed = Account.restore();
   const start = (data) => {

@@ -523,12 +523,28 @@ export function recordUserResult(career, fx, myGoals, oppGoals, extra = {}) {
   } else {
     applyPlayerForm(career, res, out, extra);
   }
-  // התקדמות עייפות ויכולת
+  // עייפות: מי ששיחק מגיע למשחק הבא עייף יותר, ומי שנח מתאושש. כך צריך רוטציה
   const myClub = career.clubs[club];
-  lineupPlayers(myClub).forEach((p) => { p.stamina = clamp((p.stamina ?? 100) - rint(6, 14), 40, 100); });
   const fit = career.mode === 'manager' ? (lvl(career, 'fitness') - 3) * 2 : 0;
-  lineupPlayers(myClub).forEach((p) => { p.stamina = clamp((p.stamina ?? 100) + fit, 40, 100); });
-  myClub.players.forEach((p) => { if (!myClub.lineup.includes(p.id)) p.stamina = clamp((p.stamina ?? 100) + 18 + fit, 40, 100); });
+  const gap = Math.max(2, fx.day - (career.lastMatchDay ?? fx.day - 4));
+  career.lastMatchDay = fx.day;
+  const endSt = (extra.fitness && extra.fitness.stamina) || {};
+  myClub.players.forEach((p) => {
+    const played = endSt[p.id] != null || myClub.lineup.includes(p.id);
+    const end = endSt[p.id] != null ? endSt[p.id] : played ? (p.stamina ?? 100) - rint(22, 34) : (p.stamina ?? 100);
+    const rec = played ? 5.5 * gap * 0.6 + fit : 14 + fit + gap * 2;
+    p.stamina = clamp(Math.round(end + rec), 35, 100);
+  });
+  // פציעות שקרו במשחק עצמו
+  const inj = (extra.fitness && extra.fitness.injured) || {};
+  for (const [pid, games] of Object.entries(inj)) {
+    const p = myClub.players.find((q) => String(q.id) === String(pid));
+    if (!p || p.isUser) continue;
+    const med = career.mode === 'manager' ? lvl(career, 'medical') : 3;
+    p.injured = clamp(games + (med <= 2 ? 1 : 0) - (med >= 5 ? 1 : 0), 1, 8) + 1;
+    p.injuredAt = career.day;
+    out.notes.push(`🩹 ${p.name} נפצע במשחק ויחסר ${p.injured - 1} משחקים`);
+  }
   fx.played = true;
   // הרחקה במשחק: השחקן מושעה למשחק הבא
   for (const p of myClub.players) if (p.suspended > 0) p.suspended--;

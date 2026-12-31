@@ -12,7 +12,7 @@ import { Sim, clockLabel } from './sim.js';
 import { lineupPlayers, venueOf, STYLES } from '../data.js';
 import { escapeHtml, colorDist } from '../util.js';
 import { crestImg } from '../art.js';
-import { sfx, speak, line, startCrowd, stopCrowd, crowdLevel, unlock, playAnthem, stopAnthem, anthemTimeline, chant, goalSong } from '../audio.js';
+import { sfx, speak, line, startCrowd, stopCrowd, crowdLevel, unlock, playAnthem, stopAnthem, anthemTimeline, chant, goalSong, startMenuMusic, stopMenuMusic, crowdCheer } from '../audio.js';
 
 const CELEBS = [['cel_siu', 'קפיצה וסיבוב', '1'], ['cel_slide', 'גלישה', '2'], ['cel_jump', 'קפיצה', '3'], ['cel_heart', 'לב לקהל', '4'], ['cel_dance', 'ריקוד', '5']];
 
@@ -91,7 +91,7 @@ class Game {
     unlock();
     startCrowd();
     if (this.settings.ceremony !== false && !this.trial) { this.phase = 'ceremony'; this.setupCeremony(); if (this.stadium.raiseScarves) this.stadium.raiseScarves(40); }
-    else { this.comment(this.venue && this.venue.stadium ? `ערב כדורגל ב${this.venue.stadium}! ${line('intro')}` : line('intro'), true); sfx('roar'); }
+    else { this.comment(this.venue && this.venue.stadium ? `ערב כדורגל ב${this.venue.stadium}! ${line('intro')}` : line('intro'), true); sfx('roar'); startMenuMusic(0.6); }
     this.last = performance.now();
     this.startedAt = this.last;
     this.loop = this.loop.bind(this);
@@ -115,7 +115,7 @@ class Game {
       <canvas class="gl"></canvas>
       <div class="hud">
         <div class="scoreboard"><div class="sb-team"><span class="kit" style="background:${L.c}"></span><span class="sb-cr">${crestImg(L.club, 22)}</span>${escapeHtml(L.code)}</div><div class="sb-score" id="sb-score">0 - 0</div><div class="sb-team">${escapeHtml(R.code)}<span class="sb-cr">${crestImg(R.club, 22)}</span><span class="kit" style="background:${R.c}"></span></div><div class="sb-clock" id="sb-clock">0'</div><div class="sb-comp">${escapeHtml(this.trial ? 'משחק מבחן' : this.fixture.compLabel)}${this.venue && this.venue.stadium ? ` • ${escapeHtml(this.venue.stadium)}` : ''}</div></div>
-        <div class="hud-btns"><button class="hud-btn" id="btn-pause" aria-label="השהה">⏸</button>${this.career.mode === 'manager' ? '<button class="hud-btn hud-wide" id="btn-tactics" aria-label="חילופים וטקטיקה">🔄 חילופים</button>' : ''}</div>
+        <div class="hud-btns"><button class="hud-btn" id="btn-pause" aria-label="השהה">⏸</button><button class="hud-btn" id="btn-mute" aria-label="השתקה">${this.settings.sound === false ? '🔇' : '🔊'}</button>${this.career.mode === 'manager' ? '<button class="hud-btn hud-wide" id="btn-tactics" aria-label="חילופים וטקטיקה">🔄 חילופים</button>' : ''}</div>
         <div class="commentary" id="commentary" style="opacity:0"></div>
         <canvas class="radar" id="radar" width="164" height="102"></canvas>
         <div class="power-meter" id="power"><i></i></div>
@@ -123,7 +123,7 @@ class Game {
         ${this.mobile ? '' : '<button class="hint-keys" id="btn-keys" type="button">⌨️ <b>H</b> כל המקשים</button>'}
         <div id="overlay-slot"></div>
       </div>
-      ${this.mobile ? `<div class="touch-ui ${this.settings.joystickSide === 'right' ? 'right' : ''} ${this.settings.touchSize === 'large' ? 'large' : this.settings.touchSize === 'small' ? 'small' : ''}" id="touch" style="--t-op:${this.settings.touchOpacity ?? 0.9}">
+      ${this.mobile ? `<div class="touch-ui ${this.settings.joystickSide === 'right' ? 'right' : ''} ${this.settings.touchSize === 'large' ? 'large' : this.settings.touchSize === 'small' ? 'small' : ''}" id="touch" style="--t-op:${this.settings.touchOpacity ?? 0.7}">
         <div class="joy-zone" id="joyzone"><div class="joy" id="joy"><div class="knob" id="knob"></div></div></div>
         <div class="tcluster v2">
           <button class="tbtn kick" data-b="kick" data-att="בעיטה" data-def="גלישה"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg><span>בעיטה</span></button>
@@ -146,6 +146,13 @@ class Game {
     };
     this.radarCtx = this.el.radar.getContext('2d');
     r.querySelector('#btn-pause').addEventListener('click', () => this.togglePause());
+    const mb = r.querySelector('#btn-mute');
+    if (mb) {
+      mb.addEventListener('click', () => document.dispatchEvent(new window.CustomEvent('app-mute')));
+      this.onMuteChanged = (e) => { mb.textContent = e.detail.on ? '🔊' : '🔇'; if (e.detail.on) startCrowd(); };
+      document.addEventListener('app-mute-changed', this.onMuteChanged);
+    }
+    document.body.classList.add('in-match');
     const kbtn = r.querySelector('#btn-keys'); if (kbtn) kbtn.addEventListener('click', () => this.toggleKeyHelp());
     const tb = r.querySelector('#btn-tactics'); if (tb) tb.addEventListener('click', () => this.openTactics());
   }
@@ -420,6 +427,8 @@ class Game {
     stopAnthem();
     startCrowd();
     sfx('roar');
+    // מוזיקה אנרגטית בשקט מתחת למשחק
+    startMenuMusic(0.6);
     if (this.cerEl) { this.cerEl.remove(); this.cerEl = null; }
     this.cerLeave = this.models.map((m) => ({ x: m.group.position.x, z: m.group.position.z }));
     this.phase = 'intro'; this.phaseT = 0;
@@ -432,6 +441,8 @@ class Game {
     this.camera.aspect = w / h;
     this.portrait = w / h < 1;
     this.camera.fov = this.portrait ? 58 : w / h < 1.5 ? 36 : 30;
+    if (this.mobile) this.camera.setViewOffset(w, h, 0, Math.round(h * (this.portrait ? 0.14 : 0.1)), w, h);
+    else if (this.camera.clearViewOffset) this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
   }
 
@@ -629,7 +640,7 @@ class Game {
     let el = this.root.querySelector('.hud-flash');
     if (!el) { el = document.createElement('div'); el.className = 'hud-flash'; this.root.querySelector('.hud').appendChild(el); }
     el.textContent = text; el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
-    clearTimeout(this.flashT); this.flashT = setTimeout(() => el.classList.remove('on'), 2200);
+    clearTimeout(this.flashT); this.flashT = setTimeout(() => el.classList.remove('on'), this.mobile ? 1600 : 2200);
   }
 
   toggleKeyHelp() {
@@ -793,6 +804,36 @@ class Game {
 
   // ---------------- אירועים ----------------
   // הודעות קטנות בצד המסך: שער, חילוף, כרטיס, פציעה, פנדל
+  onInjury(d) {
+    const sim = this.sim;
+    const nm = d.p.data ? d.p.data.name : '';
+    sfx('whistle');
+    this.comment(d.cause === 'fatigue' ? `${nm} מחזיק את השריר. העייפות עשתה את שלה` : `${nm} נשאר על הדשא אחרי העבירה. נראה כמו פציעה`, false, 'calm');
+    const mineManaged = d.p.team === 0 && this.career.mode === 'manager';
+    this.notify('injury', `${nm} נפצע`, mineManaged ? (sim.subsUsed < 5 ? (this.mobile ? 'פתחו את התפריט וחליפו אותו' : 'לחצו Esc כדי להחליף אותו') : 'נגמרו החילופים, הוא ימשיך לאט') : `צפוי להיעדר ${d.games} משחקים`);
+    if (mineManaged) return;
+    // היריבה, או המאמן שלך בקריירת שחקן, מחליפים אוטומטית
+    setTimeout(() => {
+      if (this.destroyed || !d.p.hurt || d.p.off) return;
+      const team = d.p.team;
+      const pool = team === 0 ? this.bench : (this.oppBenchCopy || (this.oppBenchCopy = this.oppBench.map((p) => ({ ...p, stats: p.stats.slice(), styles: (p.styles || []).slice() }))));
+      const used = team === 0 ? sim.subsUsed : sim.aiSubs;
+      if (used >= 5) return;
+      const pos = d.p.data.pos;
+      const cand = pool.filter((b) => !b._subbedOff && !b._used && !b.injured && !b.suspended).sort((a, b) => (b.pos === pos) - (a.pos === pos) || (a.pos === 'GK') - (b.pos === 'GK') || b.ovr - a.ovr)[0];
+      if (!cand) return;
+      const old = sim.aiSubstitute(team, d.p.slot, cand);
+      if (!old) return;
+      cand._used = true; old._subbedOff = true;
+      if (team === 0) { const i = this.bench.indexOf(cand); if (i >= 0) this.bench.splice(i, 1, old); }
+      this.scene.remove(this.models[d.p.id].group);
+      this.models[d.p.id] = this.makeModel(d.p);
+      sim.addStoppage(0.3);
+      this.notify('sub', `נכנס: ${cand.name}`, `יוצא: ${old.name}`);
+      this.comment(`חילוף מאולץ: ${cand.name} נכנס במקום ${old.name}`);
+    }, 2200);
+  }
+
   notify(kind, title, sub = '') {
     if (!this.root) return;
     let box = this.root.querySelector('#notify');
@@ -802,8 +843,8 @@ class Game {
     el.className = `nt nt-${kind}`;
     el.innerHTML = `<i>${icon}</i><span><b>${escapeHtml(title)}</b>${sub ? `<em>${escapeHtml(sub)}</em>` : ''}</span><small>${escapeHtml(clockLabel(this.sim))}</small>`;
     box.appendChild(el);
-    while (box.children.length > 3) box.firstChild.remove();
-    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400); }, 4200);
+    while (box.children.length > (this.mobile ? 2 : 3)) box.firstChild.remove();
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400); }, this.mobile ? 2800 : 3800);
   }
 
   // השופט מוציא כרטיס: כרטיס גדול באמצע ושורת הודעה
@@ -856,6 +897,7 @@ class Game {
       case 'end': break;
       case 'request': this.comment('ביקשת כדור!'); break;
       case 'sub': break;
+      case 'injury': this.onInjury(d); break;
       default: break;
     }
   }
@@ -877,7 +919,7 @@ class Game {
     this.goalInfo = gi;
     this.shake = 0.45;
     this.excite = 1;
-    sfx('net'); sfx('goal');
+    sfx('net'); sfx('goal'); crowdCheer(5);
     { const sc = gi.scorer && gi.scorer.data ? gi.scorer.data.name : ''; const tm = gi.team === 0 ? this.myClub.name : this.opp.name; this.notify('goal', gi.own ? 'שער עצמי' : `שער! ${sc}`, tm); }
     this.stadium.rippleNet(gi.side, gi.z, gi.y);
     if ((gi.team === 0) === !!this.fixture.home && this.stadium.raiseScarves) this.stadium.raiseScarves(7);
@@ -1208,7 +1250,7 @@ class Game {
     this.el.slot.appendChild(div);
     div.querySelector('#res-cont').addEventListener('click', () => {
       sfx('click');
-      const res = { cards: this.sim.cards.map((c) => ({ ...c, name: this.sim.players[c.id].data.name, team: c.team })), fouls: this.sim.fouls.slice(), my, op, rating: rt.rating, userGoals: rt.goals || 0, userAssists: rt.assists || 0, oppName: this.fixture.opponent, team: this.sim.teamStats(0), oppTeam: this.sim.teamStats(1), realSeconds: Math.round((performance.now() - (this.startedAt || performance.now())) / 1000), comeback: !!(this.sim.maxBehind && this.sim.maxBehind[0] > 0 && my > op) };
+      const res = { cards: this.sim.cards.map((c) => ({ ...c, name: this.sim.players[c.id].data.name, team: c.team })), fouls: this.sim.fouls.slice(), my, op, rating: rt.rating, userGoals: rt.goals || 0, userAssists: rt.assists || 0, oppName: this.fixture.opponent, team: this.sim.teamStats(0), oppTeam: this.sim.teamStats(1), realSeconds: Math.round((performance.now() - (this.startedAt || performance.now())) / 1000), comeback: !!(this.sim.maxBehind && this.sim.maxBehind[0] > 0 && my > op), fitness: this.sim.fitnessReport(0), injuries: this.sim.injuries.filter((x) => x.team === 0) };
       if (this.pens) res.pens = this.fixture.home ? this.pens : [this.pens[1], this.pens[0]];
       this.finish(res);
     });
@@ -1223,6 +1265,9 @@ class Game {
 
   destroy() {
     stopAnthem();
+    document.body.classList.remove('in-match');
+    stopMenuMusic();
+    if (this.onMuteChanged) document.removeEventListener('app-mute-changed', this.onMuteChanged);
     this.destroyed = true;
     stopCrowd();
     try { speechSynthesis.cancel(); } catch (e) { /* ignore */ }
@@ -1262,9 +1307,9 @@ class Game {
         <div><b style="font-size:12.5px">לחץ הגנתי</b><div class="opt-row" style="margin-top:4px">${[[0.7, 'נמוך'], [1, 'רגיל'], [1.3, 'גבוה']].map(([v, l]) => `<button class="opt ${sim.tactics.pressure === v ? 'on' : ''}" data-pr="${v}">${l}</button>`).join('')}</div></div>
         <div><b style="font-size:12.5px">קו הגנה</b><div class="opt-row" style="margin-top:4px">${[[-1, 'נמוך'], [0, 'רגיל'], [1, 'גבוה']].map(([v, l]) => `<button class="opt ${sim.tactics.line === v ? 'on' : ''}" data-ln="${v}">${l}</button>`).join('')}</div></div>
         <div><b style="font-size:12.5px">חילופים (<bdi class="num">${sim.subsUsed}/5</bdi>) • בחר שחקן ואז מחליף</b></div>
-        <div class="grid" style="gap:4px">${mine.map((p) => `<div class="sub-row ${selSlot === p.slot ? 'sel' : ''}" data-slot="${p.slot}"><span><bdi class="num">${p.data.num}</bdi> ${escapeHtml(p.data.name)} <span class="muted">${p.data.pos}</span></span><div class="meter"><i style="width:${p.stamina}%"></i></div></div>`).join('')}</div>
+        <div class="grid" style="gap:4px">${mine.map((p) => `<div class="sub-row ${selSlot === p.slot ? 'sel' : ''} ${p.hurt ? 'hurt' : ''}" data-slot="${p.slot}"><span>${p.hurt ? '🩹 ' : ''}<bdi class="num">${p.data.num}</bdi> ${escapeHtml(p.data.name)} <span class="muted">${p.data.pos}</span></span><div class="meter ${p.stamina < 45 ? 'low' : p.stamina < 70 ? 'mid' : ''}"><i style="width:${Math.round(p.stamina)}%"></i></div><bdi class="num sub-st">${Math.round(p.stamina)}%</bdi></div>`).join('')}</div>
         <div><b style="font-size:12.5px">ספסל</b></div>
-        <div class="grid" style="gap:4px">${this.bench.map((b, i) => `<button class="btn btn-ghost btn-sm" data-bench="${i}" ${selSlot == null || sim.subsUsed >= 5 ? 'disabled' : ''} style="justify-content:space-between"><span>${escapeHtml(b.name)}</span><bdi class="num">${b.pos} ${b.ovr}</bdi></button>`).join('') || '<span class="muted">אין מחליפים</span>'}</div>`;
+        <div class="grid" style="gap:4px">${this.bench.map((b, i) => `<button class="btn btn-ghost btn-sm" data-bench="${i}" ${selSlot == null || sim.subsUsed >= 5 || b._subbedOff ? 'disabled' : ''} style="justify-content:space-between"><span>${escapeHtml(b.name)}${b._subbedOff ? ' <span class="muted">(יצא)</span>' : ''}</span><bdi class="num">${b.pos} ${b.ovr}</bdi></button>`).join('') || '<span class="muted">אין מחליפים</span>'}</div>`;
       div.querySelector('[data-x]').onclick = () => this.openTactics();
       div.querySelectorAll('[data-st]').forEach((b) => (b.onclick = () => { const s = STYLES[b.dataset.st]; Object.assign(sim.tactics, { style: b.dataset.st, pressure: s.pressure, line: s.line }); this.myClub.tactics = { ...sim.tactics }; render(); }));
       div.querySelectorAll('[data-pr]').forEach((b) => (b.onclick = () => { sim.tactics.pressure = +b.dataset.pr; this.myClub.tactics = { ...sim.tactics }; render(); }));
@@ -1274,8 +1319,10 @@ class Game {
         const i = +b.dataset.bench; const data = this.bench[i];
         const ent = sim.players.find((p) => p.team === 0 && p.slot === selSlot);
         if (ent.data.isUser) return;
+        if (data._subbedOff) return;
         const old = sim.substitute(selSlot, data);
         if (!old) return;
+        old._subbedOff = true;
         sim.addStoppage(0.3); this.notify('sub', `נכנס: ${data.name}`, `יוצא: ${old.name}`);
         this.bench.splice(i, 1, old);
         if (this.makeBenchModels) this.makeBenchModels();
@@ -1428,7 +1475,7 @@ class Game {
     el.textContent = '🎙️ ' + text;
     el.style.opacity = '1';
     clearTimeout(this.commTimer);
-    this.commTimer = setTimeout(() => { el.style.opacity = '0'; }, 2600);
+    this.commTimer = setTimeout(() => { el.style.opacity = '0'; }, this.mobile ? 1700 : 2400);
     if (this.commentaryOn) speak(text, { priority, mood: mood || (priority ? 'excited' : 'calm') });
   }
 

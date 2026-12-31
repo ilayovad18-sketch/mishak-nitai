@@ -238,7 +238,9 @@ export function pickBestXI(players, fkey = '433') {
       const pos = SLOT_FIT[FORM[i]][pass];
       if (!pos) continue;
       let best = null;
-      for (const p of avail) if (!used.has(p.id) && p.pos === pos && (!best || p.ovr > best.ovr)) best = p;
+      // שחקן עייף מאוד שווה פחות בבחירה האוטומטית, כדי שתהיה רוטציה
+      const eff = (p) => p.ovr - ((p.stamina ?? 100) < 60 ? (60 - (p.stamina ?? 100)) * 0.35 : 0);
+      for (const p of avail) if (!used.has(p.id) && p.pos === pos && (!best || eff(p) > eff(best))) best = p;
       if (best) { used.add(best.id); slots[i] = best.id; }
     }
   }

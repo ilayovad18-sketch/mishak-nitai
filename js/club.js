@@ -98,7 +98,9 @@ export function afterMatchInjuries(career, r = Math.random) {
   const chance = 0.05 * (1.35 - med * 0.12);
   for (const p of lineupPlayers(club)) {
     if (p.isUser || p.injured) continue;
-    if (r() < chance) {
+    // שחקן עייף נפצע בקלות רבה יותר
+    const tired = (p.stamina ?? 100) < 55 ? 2.2 : (p.stamina ?? 100) < 70 ? 1.4 : 1;
+    if (r() < chance * 0.6 * tired) {
       p.injured = clamp(rint(1, 4, r) + (med <= 2 ? 1 : 0) - (med >= 5 ? 1 : 0), 1, 6);
       p.injuredAt = career.day;
       notes.push(`🤕 ${p.name} נפצע ויחסר ${p.injured} משחקים`);

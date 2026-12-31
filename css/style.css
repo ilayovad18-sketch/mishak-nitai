@@ -1176,3 +1176,50 @@ kbd { display: inline-block; min-width: 22px; padding: 2px 7px; border-radius: 6
 .pk-lines em.up { color: #4ade80; } .pk-lines em.dn { color: #f87171; } .pk-lines em.eq { color: #94a3b8; }
 .pk-ready { margin-top: 6px; padding: 12px 20px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.3); background: linear-gradient(180deg, #f8fafc, #cbd5e1); color: #0f172a; font: 900 16px/1 var(--font); letter-spacing: 1px; cursor: pointer; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45); }
 .pk-ready:hover { filter: brightness(1.08); }
+
+/* עייפות ופציעות בתפריט החילופים */
+.sub-row { display: grid; grid-template-columns: 1fr 70px 38px; gap: 6px; align-items: center; }
+.sub-row .meter.mid i { background: #facc15; } .sub-row .meter.low i { background: #ef4444; }
+.sub-row.hurt { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.5); }
+.sub-st { font-size: 11.5px; color: #cbd5e1; text-align: end; }
+
+
+/* ======= השתקה מהירה ======= */
+.mute-fab { position: fixed; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); left: 14px; z-index: 60; width: 44px; height: 44px; border-radius: 50%;
+  background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(148, 163, 184, 0.4); color: #fff; font-size: 20px; line-height: 1; cursor: pointer; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4); }
+.mute-fab:hover { border-color: #38bdf8; }
+body.in-match .mute-fab { display: none; }
+
+/* ======= מגרש נקי בזמן המשחק ======= */
+/* בטלפון: בלי מכ״ם באמצע המסך, הודעות קטנות בצד, כפתורים שקופים יותר */
+.mode-mobile .radar { display: none; }
+.mode-mobile .commentary { top: calc(62px + var(--sat)); font-size: 11.5px; padding: 3px 10px; max-width: 58vw; background: rgba(5, 10, 20, 0.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mode-mobile .notify { top: calc(62px + var(--sat)); right: 6px; width: min(210px, 44vw); gap: 4px; }
+.mode-mobile .nt { grid-template-columns: 22px 1fr; padding: 4px 7px; gap: 6px; background: rgba(9, 15, 28, 0.72); }
+.mode-mobile .nt i { width: 22px; height: 22px; font-size: 14px; }
+.mode-mobile .nt b { font-size: 12px; } .mode-mobile .nt em { font-size: 10.5px; } .mode-mobile .nt small { display: none; }
+.mode-mobile .banner-big { top: 28%; font-size: clamp(1.5rem, 7vw, 2.8rem); }
+.mode-mobile .banner-big.sub { font-size: clamp(1.1rem, 4.5vw, 1.8rem); }
+.mode-mobile .ref-card { top: 26%; transform: translate(-50%, -50%) scale(0.7); }
+.mode-mobile .added-board { top: calc(58px + var(--sat)); transform: translateX(-50%) scale(0.7); transform-origin: top center; }
+.mode-mobile .hud-flash { top: calc(88px + var(--sat)); font-size: 12px; padding: 5px 10px; }
+.mode-mobile .ctrl-tag { transform-origin: center bottom; font-size: 11px; }
+.mode-mobile .scoreboard .sb-comp { display: none; }
+.mode-mobile .hud-btn { width: 36px; height: 36px; font-size: 15px; }
+.mode-mobile .tcluster .tbtn { backdrop-filter: none; -webkit-backdrop-filter: none; }
+.mode-mobile .joy-zone .joy { opacity: 0.45; }
+/* מסך נמוך (טלפון לרוחב): כפתורים קטנים יותר וצמודים לפינות */
+@media (max-height: 500px) {
+  .mode-mobile .tcluster { transform: scale(0.72); transform-origin: bottom right; }
+  .mode-mobile .touch-ui.right .tcluster { transform-origin: bottom left; transform: scaleX(-1) scale(0.72); }
+  .mode-mobile .joy-zone .joy { width: calc(128px * var(--k)); height: calc(128px * var(--k)); left: 18px; bottom: calc(16px + var(--sab)); }
+  .mode-mobile .touch-ui.right .joy-zone .joy { left: auto; right: 18px; }
+  .mode-mobile .scoreboard { top: calc(6px + var(--sat)); transform: translateX(-50%) scale(0.85); transform-origin: top center; }
+  .mode-mobile .commentary, .mode-mobile .notify { top: calc(44px + var(--sat)); }
+  .mode-mobile .hud-btns { top: calc(6px + var(--sat)); }
+}
+/* טלפון לאורך: אשכול הכפתורים קטן מעט כדי להשאיר את אמצע המסך פנוי */
+@media (max-width: 500px) and (min-height: 501px) {
+  .mode-mobile .tcluster { transform: scale(0.86); transform-origin: bottom right; }
+  .mode-mobile .touch-ui.right .tcluster { transform-origin: bottom left; transform: scaleX(-1) scale(0.86); }
+}

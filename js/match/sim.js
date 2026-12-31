@@ -61,6 +61,7 @@ export class Sim {
     this.fouls = [0, 0];
     this.stats = this.players.map(() => ({ goals: 0, assists: 0, shots: 0, onTarget: 0, passes: 0, passOk: 0, tackles: 0, saves: 0 }));
     this.possTime = [0, 0];
+    this.outStamina = {}; this.outInjured = {}; this.aiSubs = 0; this.injuries = [];
     this.kickoff(0);
   }
 
@@ -97,7 +98,7 @@ export class Sim {
     b.owner = taker; b.lastTeam = team;
     this.state = 'kickoff'; this.stateT = 0;
     this.kickoffTeam = team;
-    if (this.half === 2 && !this.h2) { this.h2 = true; this.min = 45; }
+    if (this.half === 2 && !this.h2) { this.h2 = true; this.min = 45; for (const p of this.players) p.stamina = Math.min(100, p.stamina + 7); }
     this.restart = null;
     if (team === this.userTeam && !this.fixedControl) this.setControlled(taker);
   }
@@ -267,7 +268,8 @@ export class Sim {
 
   maxSpeed(p) {
     const pac = this.stat(p, p.isGK ? 4 : 0);
-    let m = BASE_SPEED * (0.84 + (pac / 100) * 0.3) * (0.82 + 0.18 * (p.stamina / 100));
+    let m = BASE_SPEED * (0.84 + (pac / 100) * 0.3) * (0.78 + 0.22 * Math.min(1, p.stamina / 85));
+    if (p.hurt) m *= 0.8;
     m *= p.team === this.userTeam ? this.diff.playerSpeed : this.diff.aiSpeed;
     if (p.isGK) m *= 0.92;
     return m;
@@ -802,7 +804,15 @@ export class Sim {
         p.turn = dh / Math.max(dt, 1e-3) * 0.05;
         p.heading += dh * Math.min(1, dt * 11);
       } else p.turn *= 0.8;
-      if (!p.sprinting) p.stamina = Math.min(100, p.stamina + dt * 0.35);
+      if (this.state === 'play') {
+        // עייפות: כל שחקן מתעייף לאורך המשחק לפי כמה שהוא רץ ולפי הפיזיות שלו
+        const phy = this.stat(p, p.isGK ? 5 : 5);
+        const run = sp / BASE_SPEED;
+        const drain = dt * this.rate * (p.isGK ? 0.08 : 0.17 + 0.3 * run) * (1.3 - phy / 200);
+        p.stamina = Math.max(0, p.stamina - drain + (sp < 1.2 && !p.sprinting ? dt * this.rate * 0.06 : 0));
+        // שחקן גמור מעייפות שממשיך לרוץ חזק עלול להיפצע
+        if (p.stamina < 22 && run > 0.8 && !p.hurt && this.rng() < dt * 0.006) this.injure(p, 'fatigue');
+      }
     }
     // הפרדה בין שחקנים
     for (let i = 0; i < this.on.length; i++) for (let j = i + 1; j < this.on.length; j++) {
@@ -1047,7 +1057,10 @@ export class Sim {
     if (!p || p.off || this.subsUsed >= 5) return null;
     const old = p.data;
     p.data = benchData; p.pos = benchData.pos === 'GK' ? 'GK' : p.pos; p.isGK = p.slot === 0;
+    this.outStamina[old.id] = p.stamina;
+    if (p.hurt) this.outInjured[old.id] = p.injury;
     p.stamina = benchData.stamina ?? 100;
+    p.hurt = false; p.injury = 0;
     this.subsUsed++;
     this.emit('sub', { p, old });
     return old;
@@ -1118,6 +1131,7 @@ Sim.prototype.callFoul = function (p, victim, f) {
   if (card === 'yellow' && p.yellow) card = 'second';
   if (card === 'yellow') p.yellow = true;
   victim.stun = Math.max(victim.stun, 0.9); victim.act = { type: 'stumble', dur: 0.7 }; victim.actT = 0;
+  if (!victim.isGK && !victim.hurt && this.rng() < 0.045 + sev * 0.08) this.injure(victim, 'foul', sev);
   const pen = this.inBox(p.team, x, z);
   this.emit('foul', { p, victim, x, z, penalty: pen, card, dogso });
   if (card) {
@@ -1166,4 +1180,39 @@ Sim.prototype.placeForPenalty = function () {
     const lim = HALF_W - 22.5;
     if (q.x * d > lim) { q.x = lim * d; q.vx = 0; q.tvx = 0; }
   }
+};
+
+// פציעה בזמן המשחק: השחקן ממשיך לאט עד שמחליפים אותו. games הוא מספר המשחקים שיחסר
+Sim.prototype.injure = function (p, cause = 'foul', sev = 0.5) {
+  if (p.hurt || p.off || (p.data && p.data.isUser)) return;
+  const r = this.rng();
+  const games = r < 0.55 ? 1 : r < 0.82 ? 2 : r < 0.95 ? Math.round(3 + sev * 2) : 6;
+  p.hurt = true; p.injury = games;
+  p.stun = Math.max(p.stun, 1.6); p.act = { type: 'stumble', dur: 1.2 }; p.actT = 0;
+  this.addStoppage(0.6);
+  this.injuries.push({ id: p.id, team: p.team, pid: p.data && p.data.id, name: p.data && p.data.name, games, min: Math.floor(this.min), cause });
+  this.emit('injury', { p, games, cause });
+};
+// חילוף של הקבוצה היריבה (או של המאמן בקריירת שחקן)
+Sim.prototype.aiSubstitute = function (team, slot, data) {
+  const p = this.players.find((q) => q.team === team && q.slot === slot);
+  if (!p || p.off) return null;
+  const old = p.data;
+  this.outStamina[old.id] = p.stamina;
+  if (p.hurt) this.outInjured[old.id] = p.injury;
+  p.data = data; p.pos = data.pos === 'GK' ? 'GK' : p.pos; p.isGK = p.slot === 0;
+  p.stamina = data.stamina ?? 100; p.hurt = false; p.injury = 0;
+  if (team === this.userTeam) this.subsUsed++; else this.aiSubs++;
+  this.emit('sub', { p, old, ai: true });
+  return old;
+};
+// מצב הכושר והפציעות של הקבוצה בסוף המשחק, לפי מזהה השחקן
+Sim.prototype.fitnessReport = function (team) {
+  const stamina = { ...this.outStamina }, injured = { ...this.outInjured };
+  for (const p of this.players) {
+    if (p.team !== team || !p.data) continue;
+    stamina[p.data.id] = p.stamina;
+    if (p.hurt) injured[p.data.id] = p.injury;
+  }
+  return { stamina, injured };
 };
