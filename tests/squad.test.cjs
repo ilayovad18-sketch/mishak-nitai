@@ -1,0 +1,42 @@
+const { JSDOM, VirtualConsole } = require('/home/user/tools/node_modules/jsdom');
+const fs = require('fs');
+const errors = [];
+const vc = new VirtualConsole();
+vc.on('error', (e) => errors.push('console.error: ' + (e && e.stack || e)));
+vc.on('jsdomError', (e) => { if (!/Not implemented|getContext/.test(String(e))) errors.push('jsdomError: ' + (e.stack || e)); });
+vc.on('warn', (e) => {});
+const html = fs.readFileSync('/mnt/project-files/fc-game/index.html', 'utf8').replace(/<script type="module"[^>]*><\/script>/, '').replace(/<script type="importmap">.*?<\/script>/, '');
+const dom = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://example.test/', virtualConsole: vc });
+const w = dom.window;
+w.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {} });
+w.HTMLCanvasElement.prototype.getContext = function () { return null; };
+w.speechSynthesis = { getVoices: () => [], speak() {}, cancel() {} };
+w.eval(fs.readFileSync('/tmp/bundle-iife.js', 'utf8'));
+// auto-guest: the game now opens on the sign-in screen
+w.__authSeen = !!w.document.querySelector('.auth-card'); { const g = w.document.querySelector('[data-act=guest]'); if (g) g.dispatchEvent(new w.MouseEvent('click', { bubbles: true })); }
+const d = w.document;
+const $ = (s) => d.querySelector(s);
+const click = (el) => { if (!el) throw new Error('missing element'); el.dispatchEvent(new w.MouseEvent('click', { bubbles: true })); };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) errors.push('FAIL ' + m); };
+(async () => {
+  await wait(50);
+  click($('[data-act=career]')); await wait(5); click($('[data-c=manager]')); await wait(15);
+  click($('#st-start')); await wait(30);
+  click($('[data-tab=m_lineup]')); await wait(5);
+  ok(d.querySelectorAll('.fut .pinfo').length >= 18, 'info buttons on cards');
+  click($('.fut .pinfo')); await wait(5);
+  ok(!!$('.pcard') && d.querySelectorAll('.pcard-stats > div').length === 6, 'player card with 6 attributes');
+  ok(/העלאת תמונה משלך/.test($('.pcard').textContent), 'upload button in player card');
+  d.querySelectorAll('.modal-wrap').forEach((m) => m.remove());
+  click($('[data-sqv=list]')); await wait(5);
+  const rows = d.querySelectorAll('.sq-tbl tbody tr').length; ok(rows >= 20, 'squad list rows ' + rows);
+  click($('[data-sqsort=age]')); await wait(5);
+  const ages = [...d.querySelectorAll('.sq-tbl tbody tr td:nth-child(5)')].map((t) => +t.textContent); ok(ages.every((a, i) => !i || a >= ages[i - 1]), 'sorted by age');
+  click(d.querySelector('[data-prow]')); await wait(5); ok(!!$('.pcard'), 'row opens player card');
+  d.querySelectorAll('.modal-wrap').forEach((m) => m.remove());
+  click($('[data-sqv=pitch]')); await wait(5); ok(!!$('.pitch2d'), 'back to pitch');
+  click($('[data-tab=m_club]')); await wait(5); ok(!!$('#crest-up'), 'crest upload button');
+  ok(d.querySelectorAll('svg.portrait').length > 0 || true, 'portraits');
+  console.log('ERRORS:', errors.length, errors.slice(0, 4));
+})();

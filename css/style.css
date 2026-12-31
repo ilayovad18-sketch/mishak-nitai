@@ -1063,3 +1063,34 @@ kbd { display: inline-block; min-width: 22px; padding: 2px 7px; border-radius: 6
 .tcluster .tbtn.kick .ti { width: calc(32px * var(--k)); height: calc(32px * var(--k)); }
 .touch-ui.right .tcluster .tbtn .ti { transform: scaleX(-1); }
 .touch-ui.def .tcluster .tbtn.kick .ti circle:last-child { opacity: 0; }
+
+/* ---- כרטיס שחקן וסגל ---- */
+.fut .pinfo { position: absolute; top: 34%; right: 6%; width: 24px; height: 24px; border-radius: 50%; background: rgba(5, 10, 20, 0.82); border: 1px solid rgba(255, 255, 255, 0.55); color: #fff; font: 900 13px/1 var(--num); display: grid; place-items: center; cursor: pointer; z-index: 2; }
+.fut .pinfo:hover { background: var(--gold); color: #1c1917; }
+.sq-toggle { display: flex; gap: 6px; margin: 0 0 10px; }
+.sq-tbl tr { cursor: pointer; }
+.sq-tbl tr:hover td { background: rgba(56, 189, 248, 0.08); }
+.sq-tbl tr.xi td:first-child { box-shadow: inset 3px 0 0 #22c55e; }
+.sq-face { display: block; width: 38px; height: 38px; border-radius: 10px; overflow: hidden; background: radial-gradient(circle at 50% 35%, #1e3a5f, #0b1220); }
+.sq-face svg, .sq-face img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sq-ovr { display: inline-block; min-width: 34px; padding: 2px 6px; border-radius: 7px; background: #475569; color: #fff; }
+.sq-ovr.gold, .sq-ovr.rare { background: linear-gradient(135deg, #fde047, #ca8a04); color: #1c1917; }
+.sq-ovr.toty { background: linear-gradient(135deg, #38bdf8, #1d4ed8); }
+.sq-ovr.silver { background: linear-gradient(135deg, #e2e8f0, #94a3b8); color: #0f172a; }
+.sq-sort { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0; }
+.sq-sort.on { color: var(--gold); text-decoration: underline; }
+.meter.mini { height: 6px; width: 54px; margin: 0 auto; }
+.pcard { display: grid; gap: 4px; }
+.pcard-top { display: flex; align-items: flex-end; gap: 14px; padding: 14px; border-radius: 18px; background: linear-gradient(160deg, #334155, #0f172a); }
+.pcard-top.gold, .pcard-top.rare { background: linear-gradient(160deg, #a16207, #3f2a06); }
+.pcard-top.toty { background: linear-gradient(160deg, #1d4ed8, #0b1a44); }
+.pcard-top.silver { background: linear-gradient(160deg, #64748b, #1e293b); }
+.pcard-face { width: 130px; height: 130px; border-radius: 18px; overflow: hidden; background: radial-gradient(circle at 50% 35%, rgba(255, 255, 255, 0.18), rgba(0, 0, 0, 0.3)); box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45); }
+.pcard-face svg, .pcard-face img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pcard-id { display: grid; justify-items: center; gap: 4px; }
+.pcard-ovr { font: 900 46px/1 var(--num); text-shadow: 0 3px 10px rgba(0, 0, 0, 0.5); }
+.pcard-pos { font: 900 16px/1 var(--num); letter-spacing: 1px; color: #fde68a; }
+.pcard-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin-top: 10px; }
+.pcard-stats > div { display: grid; grid-template-columns: 62px 1fr 28px; align-items: center; gap: 8px; font-size: 13px; }
+.pcard-stats .meter { height: 7px; }
+.crest-photo { object-fit: cover; border-radius: 22%; }

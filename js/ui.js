@@ -2,7 +2,7 @@
 import { escapeHtml, money, clamp, $, $$ } from './util.js';
 import { LEAGUES, LEAGUE_KEYS, POS_HE, POSITIONS, STAT_LABELS, STAT_LABELS_GK, PLAYSTYLES, NATIONS, cardTier, TIER_HE, lineupPlayers, teamStrength, COMPS, venueOf, FORMATIONS, FORMATION_KEYS, formationOf, FORMATION_HINT, STYLES } from './data.js';
 import * as C from './career.js';
-import { crestImg, portraitHtml, kitSwatch, cropImageFile } from './art.js';
+import { crestImg, portraitHtml, kitSwatch, cropImageFile, setPhoto, hasPhoto } from './art.js';
 import { saveCareer, savePhoto, isPersistent } from './storage.js';
 import { openModal, toast, confirmBox } from './ui-kit.js';
 import { openNegotiation, walkout } from './negotiation.js';
@@ -289,6 +289,7 @@ function viewClub(v) {
     <div class="card club-id"><div class="row" style="gap:14px">${crestImg(club, 84)}<div><h2 style="margin:0;font-size:24px">${escapeHtml(club.name)}</h2><div class="muted">${escapeHtml(h.nickname || LEAGUES[club.league].name)}${h.city ? ` • ${escapeHtml(h.city)}` : ''}${h.founded ? ` • נוסד <bdi class="num">${h.founded}</bdi>` : ''}</div>${h.motto ? `<div style="margin-top:4px;font-style:italic">"${escapeHtml(h.motto)}"</div>` : ''}</div></div>
       <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:12px"><span>🏟️ <b>${escapeHtml(venueOf(club).stadium)}</b> • <bdi class="num">${venueOf(club).capacity.toLocaleString('he-IL')}</bdi> מקומות</span><span>🎵 ${escapeHtml(ClubM.CHANTS[club.chant] || ClubM.CHANTS.song)}</span><span>🎟️ כ-<bdi class="num">${money(ClubM.gateIncome(career, club))}</bdi> לכל משחק בית</span></div>
       <div class="row" style="margin-top:10px;gap:12px">${kitSwatch(club.homeColor, club.homeShorts, 40)}${kitSwatch(club.awayColor, club.awayShorts, 40)}${club.thirdColor ? kitSwatch(club.thirdColor, club.thirdShorts, 40) : ''}<span class="sp"></span><label class="row" style="gap:6px;font-size:13px;font-weight:700">שלישית<input type="color" id="third-c" value="${club.thirdColor || '#111827'}" style="width:38px;height:30px;border:0;background:none;padding:0"><input type="color" id="third-s" value="${club.thirdShorts || '#facc15'}" style="width:38px;height:30px;border:0;background:none;padding:0"></label></div>
+      <div class="row" style="margin-top:10px;gap:8px"><button class="btn btn-ghost btn-sm" id="crest-up">🛡️ ${hasPhoto('crest:' + club.name) ? 'החלפת הסמל' : 'העלאת סמל משלך'}</button>${hasPhoto('crest:' + club.name) ? '<button class="btn btn-ghost btn-sm" id="crest-rm">חזרה לסמל המצויר</button>' : ''}<span class="muted" style="font-size:12px">נשמר רק במכשיר הזה</span><input type="file" accept="image/*" class="hidden" id="crest-file"></div>
       ${(career.trophies || []).length ? `<div style="margin-top:10px">${career.trophies.map((t) => `<span class="chip y" style="margin:2px">🏆 ${escapeHtml(t.name)} • עונה <bdi class="num">${t.season}</bdi></span>`).join('')}</div>` : ''}</div>
     <div class="card"><h3>🏗️ מתקנים</h3>${lvRows(m.facilities, ClubM.FACILITIES)}</div>
     <div class="card"><h3>👥 צוות מקצועי</h3>${lvRows(m.staff, ClubM.STAFF)}</div>
@@ -304,12 +305,50 @@ function viewClub(v) {
     if (r.ok) { sfx('coin'); toast(`שודרג לרמה ${r.level}`, 'ok'); } else toast(r.reason === 'max' ? 'כבר ברמה הגבוהה' : 'אין מספיק תקציב', 'err');
     refresh();
   }));
+  const cf = $('#crest-file', v);
+  $('#crest-up', v).addEventListener('click', () => { cf.value = ''; cf.click(); });
+  cf.addEventListener('change', async () => { const f = cf.files[0]; if (!f) return; try { setPhoto('crest:' + club.name, await cropImageFile(f)); toast('הסמל נשמר', 'ok'); renderShell(); } catch (e) { toast('לא הצלחתי לקרוא את התמונה', 'err'); } });
+  const crm = $('#crest-rm', v); if (crm) crm.addEventListener('click', () => { setPhoto('crest:' + club.name, null); renderShell(); });
   const tc = $('#third-c', v), ts = $('#third-s', v);
   const setThird = () => { club.thirdColor = tc.value; club.thirdShorts = ts.value; refresh(); };
   tc.addEventListener('change', setThird); ts.addEventListener('change', setThird);
 }
 
 // ===================== הרכב =====================
+let squadView = 'pitch';
+let squadSort = 'ovr';
+function squadListHtml(club) {
+  const inXI = new Set(club.lineup);
+  const order = { GK: 0, RB: 1, CB: 2, LB: 3, CDM: 4, CM: 5, CAM: 6, RW: 7, LW: 8, ST: 9 };
+  const list = club.players.slice().sort((a, b) => squadSort === 'pos' ? (order[a.pos] - order[b.pos]) || b.ovr - a.ovr : squadSort === 'age' ? a.age - b.age : squadSort === 'value' ? b.valueM - a.valueM : b.ovr - a.ovr);
+  const th = (k, l) => `<th><button class="sq-sort ${squadSort === k ? 'on' : ''}" data-sqsort="${k}">${l}</button></th>`;
+  return `<div class="scroll"><table class="tbl sq-tbl"><thead><tr><th></th><th style="text-align:start">שחקן</th>${th('pos', 'עמדה')}${th('ovr', 'דירוג')}${th('age', 'גיל')}${th('value', 'שווי')}<th>כושר</th><th>מצב</th></tr></thead><tbody>
+    ${list.map((p) => `<tr data-prow="${p.id}" class="${inXI.has(p.id) ? 'xi' : ''}"><td><span class="sq-face">${portraitHtml(p, club.homeColor)}</span></td><td style="text-align:start"><b>${escapeHtml(p.name)}</b> <span class="muted num">#${p.num || ''}</span></td><td><span class="chip">${escapeHtml(p.pos)}</span></td><td><b class="num sq-ovr ${cardTier(p)}">${p.ovr}</b></td><td class="num">${p.age}</td><td class="num">${money(p.valueM)}</td><td><div class="meter mini"><i style="width:${p.stamina ?? 100}%"></i></div></td><td>${p.injured ? '🤕' : p.suspended ? '🟥' : p.unhappy ? '😠' : inXI.has(p.id) ? '✅' : ''}</td></tr>`).join('')}
+  </tbody></table></div>`;
+}
+
+// כרטיס שחקן מלא: דיוקן גדול, נתונים, תכונות ותמונה משלך
+function openPlayerCard(p, club) {
+  const labels = p.pos === 'GK' ? STAT_LABELS_GK : STAT_LABELS;
+  const full = p.pos === 'GK' ? ['צלילה', 'תפיסה', 'בעיטה', 'רפלקסים', 'מהירות', 'מיקום'] : ['מהירות', 'בעיטה', 'מסירה', 'כדרור', 'הגנה', 'פיזיות'];
+  const tier = cardTier(p);
+  const status = p.injured ? `🤕 פצוע עוד ${p.injured} משחקים` : p.suspended ? '🟥 מושעה למשחק הבא' : p.unhappy ? '😠 לא מרוצה' : '';
+  const md = openModal(`<div class="pcard">
+    <div class="pcard-top ${tier}"><div class="pcard-face">${portraitHtml(p, club.homeColor)}</div>
+      <div class="pcard-id"><div class="pcard-ovr">${p.ovr}</div><div class="pcard-pos">${escapeHtml(p.pos)}</div>${crestImg(club, 34)}</div></div>
+    <h2 style="margin:10px 0 2px">${escapeHtml(p.name)} <span class="muted num" style="font-size:16px">#${p.num || ''}</span></h2>
+    <div class="row muted" style="font-size:13.5px;gap:10px;flex-wrap:wrap"><span>${escapeHtml(POS_HE[p.pos] || p.pos)}</span><span>גיל <bdi class="num">${p.age}</bdi></span><span>${escapeHtml(NATIONS[p.nation] || p.nation || '')}</span><span>שווי <bdi class="num">${money(p.valueM)}</bdi></span><span>פוטנציאל <bdi class="num">${p.pot || p.ovr}</bdi></span></div>
+    ${status ? `<div class="banner warn" style="margin-top:8px;padding:7px 12px">${status}</div>` : ''}
+    <div class="pcard-stats">${p.stats.map((x, i) => `<div><span>${full[i] || labels[i]}</span><div class="meter"><i style="width:${x}%"></i></div><b class="num">${x}</b></div>`).join('')}</div>
+    ${p.styles && p.styles.length ? `<div class="row" style="gap:6px;margin-top:8px">${p.styles.map((st) => `<span class="chip y">${PLAYSTYLES[st]?.icon || ''} ${escapeHtml(PLAYSTYLES[st]?.name || st)}</span>`).join('')}</div>` : ''}
+    <div class="foot"><button class="btn btn-blue" data-ph="up">📷 ${hasPhoto(p.name) ? 'החלפת תמונה' : 'העלאת תמונה משלך'}</button>${hasPhoto(p.name) ? '<button class="btn btn-ghost" data-ph="rm">חזרה לדיוקן המצויר</button>' : ''}<span class="sp"></span><button class="btn btn-primary" data-close>סגירה</button></div>
+    <p class="muted" style="font-size:12px;margin:6px 0 0">התמונה נשמרת רק במכשיר הזה.</p>
+    <input type="file" accept="image/*" class="hidden" id="pc-file"></div>`);
+  const fi = md.m.querySelector('#pc-file');
+  md.m.querySelector('[data-ph=up]').addEventListener('click', () => { fi.value = ''; fi.click(); });
+  fi.addEventListener('change', async () => { const f = fi.files[0]; if (!f) return; try { setPhoto(p.name, await cropImageFile(f)); toast('התמונה נשמרה', 'ok'); md.close(); refresh(); } catch (e) { toast('לא הצלחתי לקרוא את התמונה', 'err'); } });
+  const rm = md.m.querySelector('[data-ph=rm]'); if (rm) rm.addEventListener('click', () => { setPhoto(p.name, null); md.close(); refresh(); });
+}
 function fut(p, club, { slotIdx = null, bench = false } = {}) {
   const tier = cardTier(p);
   const labels = p.pos === 'GK' ? STAT_LABELS_GK : STAT_LABELS;
@@ -320,7 +359,7 @@ function fut(p, club, { slotIdx = null, bench = false } = {}) {
     <div class="top"><div><div class="ovr">${p.ovr}</div><div class="pos">${p.pos}</div><div class="nat" title="${escapeHtml(NATIONS[p.nation] || p.nation || '')}">${escapeHtml(p.nation || '')}</div><div class="cr">${crestImg(club, 18)}</div></div></div>
     <div class="stars" aria-label="${stars} כוכבים">${'★'.repeat(stars)}</div>
     <div class="face">${portraitHtml(p, kitShirt)}</div>
-    <button class="cam" data-cam="${p.id}" aria-label="העלאת תמונת פנים">📷</button>
+    <button class="cam" data-cam="${p.id}" aria-label="העלאת תמונת פנים">📷</button><button class="pinfo" data-pinfo="${p.id}" aria-label="כרטיס השחקן">i</button>
     ${p.styles && p.styles.length ? `<div class="pstyle">${p.styles.map((s) => `<span title="${escapeHtml(PLAYSTYLES[s]?.name || '')}">${PLAYSTYLES[s]?.icon || ''}</span>`).join('')}</div>` : ''}
     <div style="grid-row:3"></div>
     <div class="nm">${escapeHtml(p.name.split(' ').slice(-1)[0])}</div>
@@ -379,9 +418,10 @@ function viewLineup(v) {
       <button class="kit-btn ${career.selectedKit === 'home' ? 'selected' : ''}" data-kit="home">${kitSwatch(club.homeColor, club.homeShorts, 24)} בית</button>
       <button class="kit-btn ${career.selectedKit === 'away' ? 'selected' : ''}" data-kit="away">${kitSwatch(club.awayColor, club.awayShorts, 24)} חוץ</button></div>
     <p class="muted" style="margin:0 0 10px;font-size:13.5px">${locked ? '🔒 בקריירת שחקן ההרכב נקבע על ידי המאמן.' : 'לחיצה כפולה על שחקן ואז לחיצה כפולה על שחקן אחר מחליפה ביניהם (גם מהספסל). 📷 מעלה תמונת פנים.'}</p>
-    <div class="pitch2d"><div class="lines"></div><div class="half"></div><div class="circle"></div><div class="box t"></div><div class="box b"></div>
+    <div class="sq-toggle"><button class="opt ${squadView === 'pitch' ? 'on' : ''}" data-sqv="pitch">⚽ מגרש</button><button class="opt ${squadView === 'list' ? 'on' : ''}" data-sqv="list">📋 כל הסגל</button></div>
+    ${squadView === 'list' ? squadListHtml(club) : `<div class="pitch2d"><div class="lines"></div><div class="half"></div><div class="circle"></div><div class="box t"></div><div class="box b"></div>
       ${lp.map((p, i) => `<div class="slot" style="left:${F.xy[i][0]}%;top:${F.xy[i][1]}%">${fut(p, club, { slotIdx: i })}${p.pos !== F.slots[i] ? `<span class="slot-pos" title="עמדה במערך">${escapeHtml(F.slots[i])}</span>` : ''}</div>`).join('')}
-    </div></div>
+    </div>`}</div>
     <div class="card" style="margin-top:14px"><h3>🪑 ספסל ומחליפים <span class="muted" style="font-size:13px">(<bdi class="num">${bench.length}</bdi>)</span></h3><div class="bench">${bench.map((p) => fut(p, club, { bench: true })).join('')}</div></div>
     <input type="file" accept="image/*" id="photo-in" class="hidden">`;
   $$('[data-kit]', v).forEach((b) => b.addEventListener('click', () => { career.selectedKit = b.dataset.kit; refresh(); }));
@@ -393,15 +433,19 @@ function viewLineup(v) {
   const fileIn = $('#photo-in', v);
   let photoTarget = null;
   $$('[data-cam]', v).forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); photoTarget = club.players.find((p) => p.id === b.dataset.cam); fileIn.value = ''; fileIn.click(); }));
+  $$('[data-pinfo]', v).forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); const pl = club.players.find((p) => p.id === b.dataset.pinfo); if (pl) openPlayerCard(pl, club); }));
+  $$('[data-sqv]', v).forEach((b) => b.addEventListener('click', () => { squadView = b.dataset.sqv; sfx('click'); renderView(); }));
+  $$('[data-sqsort]', v).forEach((b) => b.addEventListener('click', () => { squadSort = b.dataset.sqsort; renderView(); }));
+  $$('[data-prow]', v).forEach((r) => r.addEventListener('click', () => { const pl = club.players.find((p) => p.id === r.dataset.prow); if (pl) openPlayerCard(pl, club); }));
   fileIn.addEventListener('change', async () => {
     const f = fileIn.files[0];
     if (!f || !photoTarget) return;
-    try { const url = await cropImageFile(f); savePhoto(photoTarget.name, url); toast('התמונה נשמרה', 'ok'); refresh(); } catch (e) { toast('לא הצלחתי לקרוא את התמונה', 'err'); }
+    try { const url = await cropImageFile(f); setPhoto(photoTarget.name, url); toast('התמונה נשמרה', 'ok'); refresh(); } catch (e) { toast('לא הצלחתי לקרוא את התמונה', 'err'); }
   });
   // לחיצה כפולה (כולל מגע) להחלפה
   const lastTap = {};
   $$('.fut', v).forEach((card) => card.addEventListener('click', (e) => {
-    if (e.target.closest('.cam')) return;
+    if (e.target.closest('.cam') || e.target.closest('.pinfo')) return;
     const id = card.dataset.pid;
     const now = performance.now();
     const isDouble = lastTap[id] && now - lastTap[id] < 380;

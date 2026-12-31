@@ -61,7 +61,7 @@ export function coachLook(name) {
   const skins = ['light', 'tan', 'tan', 'med', 'med', 'dark'];
   const hairs = ['short', 'shaved', 'short', 'spikes', 'shaved', 'long'];
   const cols = ['#1c1917', '#3f2a1d', '#6b7280', '#9ca3af', '#1c1917', '#d6d3d1'];
-  return { name, skin: skins[h % 6], hair: hairs[(h >>> 4) % 6], hairColor: cols[(h >>> 8) % 6] };
+  return { name, age: 38 + ((h >>> 12) % 22), skin: skins[h % 6], hair: hairs[(h >>> 4) % 6], hairColor: cols[(h >>> 8) % 6] };
 }
 
 // רשת מאמנים: כל מאמן עם הסמל של הקבוצה שלו. selected מסומן
