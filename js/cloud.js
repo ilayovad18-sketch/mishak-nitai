@@ -79,6 +79,44 @@ async function sql(query) {
   return parseSqlResult(res);
 }
 
+// ---------- פונקציות השרת של מערכת המשתמשים ----------
+// כל הפעולות של משתמש מחובר עוברות דרך פונקציות במסד שבודקות את המשתמש ואת הנתונים.
+let authToken = null;
+export function setAuthToken(t) { authToken = t || null; }
+function sqlErrorOf(x) {
+  let text = '';
+  if (typeof x === 'string') text = x;
+  else if (x && x.message) text = x.message;
+  else if (x && x.isError && Array.isArray(x.content)) text = x.content.map((c) => c.text || '').join(' ');
+  else if (x && x.payload && typeof x.payload === 'object' && x.payload.error) text = JSON.stringify(x.payload.error);
+  else if (x && x.error) text = typeof x.error === 'string' ? x.error : JSON.stringify(x.error);
+  if (!text) return '';
+  const m = text.match(/P0001:\s*([a-z_]+)/) || text.match(/ERROR:\s*([a-z_]+)\b/);
+  return m ? m[1] : (/timeout/i.test(text) ? 'timeout' : 'server');
+}
+export async function rpc(fn, p = {}) {
+  if (!/^nitai_[a-z_]+$/.test(fn)) throw new Error('bad_fn');
+  const t = await connect();
+  if (t === 'none') throw new Error('offline');
+  if (t === 'rest') {
+    const r = await withTimeout(fetch(API + '/rpc/' + fn, { method: 'POST', headers: { apikey: PUBLISHABLE, 'Content-Type': 'application/json' }, body: JSON.stringify({ p }) }), 15000);
+    const txt = await r.text();
+    let j = null; try { j = txt ? JSON.parse(txt) : null; } catch (e) { j = null; }
+    if (!r.ok) throw new Error((j && (/^[a-z_]+$/.test(j.message || '') ? j.message : sqlErrorOf(j.message || ''))) || 'server');
+    return j;
+  }
+  let res;
+  try {
+    res = await withTimeout(mcpNs.callTool('Supabase', 'execute_sql', { project_id: PROJECT, query: `select public.${fn}(${dq(JSON.stringify(p))}::jsonb) as r;` }), 30000);
+  } catch (e) { throw new Error(sqlErrorOf(e) || 'server'); }
+  if (res && res.isError) throw new Error(sqlErrorOf(res));
+  let rows;
+  try { rows = parseSqlResult(res); } catch (e) { throw new Error(sqlErrorOf(res) || 'server'); }
+  if (!rows.length) { const er = sqlErrorOf(res); if (er && er !== 'server') throw new Error(er); }
+  const v = rows[0] ? rows[0].r : null;
+  return typeof v === 'string' ? JSON.parse(v) : v;
+}
+
 // ---------- בחירת דרך ----------
 export async function connect() {
   if (transport && transport !== 'none') return transport;
@@ -118,6 +156,12 @@ export async function pushCareer(career) {
   try {
     if ((await connect()) === 'none') return false;
     setStatus({ state: 'saving' });
+    if (authToken) {
+      const packedA = packCareer(JSON.parse(JSON.stringify(career)));
+      await rpc('nitai_save_career', { token: authToken, id: career.id, mode: career.ultimate ? 'ultimate' : career.mode, club: career.club, player_name: career.name, season: career.season || 1, data: packedA });
+      setStatus({ state: 'saved', at: Date.now(), error: '' });
+      return true;
+    }
     const pid = await ensureProfile();
     const packed = packCareer(JSON.parse(JSON.stringify(career)));
     const row = { id: career.id, profile_id: pid, mode: career.ultimate ? 'ultimate' : career.mode, club: career.club, player_name: career.name, season: career.season || 1, data: packed, saved_at: new Date().toISOString() };
@@ -140,6 +184,7 @@ export async function pushCareer(career) {
 
 export async function listCloud() {
   if ((await connect()) === 'none') return null;
+  if (authToken) return rpc('nitai_list_saves', { token: authToken });
   await ensureProfile();
   if (transport === 'rest') return rest('/saves?select=id,mode,club,player_name,season,saved_at&order=saved_at.desc');
   return sql(`select s.id, s.mode, s.club, s.player_name, s.season, s.saved_at from public.saves s join public.profiles p on p.id = s.profile_id where p.sync_key = ${dq(syncKey())} order by s.saved_at desc;`);
@@ -147,6 +192,7 @@ export async function listCloud() {
 
 export async function pullCareer(id) {
   if ((await connect()) === 'none') return null;
+  if (authToken) { const r = await rpc('nitai_load_save', { token: authToken, id }); return r && r.data ? unpackCareer(typeof r.data === 'string' ? JSON.parse(r.data) : r.data) : null; }
   let rows;
   if (transport === 'rest') rows = await rest(`/saves?select=data&id=eq.${encodeURIComponent(id)}`);
   else rows = await sql(`select s.data from public.saves s join public.profiles p on p.id = s.profile_id where p.sync_key = ${dq(syncKey())} and s.id = ${dq(id)};`);
@@ -157,6 +203,7 @@ export async function pullCareer(id) {
 
 export async function deleteCloud(id) {
   if ((await connect()) === 'none') return false;
+  if (authToken) { await rpc('nitai_delete_save', { token: authToken, id }); return true; }
   if (transport === 'rest') await rest(`/saves?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' });
   else await sql(`delete from public.saves s using public.profiles p where p.id = s.profile_id and p.sync_key = ${dq(syncKey())} and s.id = ${dq(id)};`);
   return true;

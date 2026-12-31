@@ -3,13 +3,15 @@ import { escapeHtml, money, $, $$ } from './util.js';
 import { LEAGUES, LEAGUE_KEYS, CLUB_TEMPLATES, POS_HE, buildClub, pickBestXI, FORMATIONS, FORMATION_KEYS, STYLES } from './data.js';
 import * as C from './career.js';
 import { crestImg, kitSwatch, portraitSvg, SKIN } from './art.js';
-import { loadSettings, saveSettings, loadCareers, countCareers, deleteCareer, isPersistent } from './storage.js';
+import { loadSettings, saveSettings, loadCareers, countCareers, deleteCareer, isPersistent, saveCareer } from './storage.js';
 import { openModal, toast, confirmBox } from './ui-kit.js';
 import { mountCareer, renderShell, save, getCareer, showResultModal, afterMatch } from './ui.js';
 import { unlock, setSound, setSpeech, sfx, startMenuMusic, stopMenuMusic, menuMusicOn } from './audio.js';
-import { renderHome } from './home.js';
+import { renderHome, logoSvg } from './home.js';
 import { recordMatch, loadProfile, ACHIEVEMENTS } from './profile.js';
 import * as Cloud from './cloud.js';
+import * as Account from './account.js';
+import { showAuth, showDashboard, showLeaderboards, showFriends, divisionBadge, toastServerResult } from './account-ui.js';
 
 let settings = loadSettings();
 let backdrop = null;
@@ -46,6 +48,7 @@ function showEntry() {
   const latest = saves ? loadCareers().sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0))[0] : null;
   renderHome(entry, {
     saves, latestSave: latest, dev: controlMode(), persistent: isPersistent(),
+    account: Account.current(), divBadge: Account.current() ? divisionBadge(Account.current().division) : '',
     diffOptions: Object.entries(C.DIFFICULTY).map(([k, d]) => `<option value="${k}" ${settings.difficulty === k ? 'selected' : ''}>${d.label}</option>`).join(''),
     musicOn: musicWanted && settings.sound,
     openModal, refresh: showEntry,
@@ -63,6 +66,10 @@ function showEntry() {
       online: () => { go(); comingSoon('אונליין', 'משחק מול שחקנים אחרים ברשת צריך שרתי משחק, ואותם עוד לא בנינו. בינתיים אפשר לשחק נגד המחשב בכל המצבים.'); },
       settings: () => openSettings(),
       load: () => showLoad(),
+      dashboard: () => { go(); openDashboard(); },
+      leaders: () => { go(); openLeaders(showEntry); },
+      friends: () => { go(); openFriends(showEntry); },
+      signin: () => { go(); openAuth(); },
       continue: () => { if (latest) { stopMenuMusic(); openCareer(latest); } },
       quickWith: (h, a, side, instant) => { go(); if (instant && h && a) startQuick({ h, a, side: side || 'home', ceremony: settings.ceremony !== false }); else showQuickMatch({ h, a, side }); },
     },
@@ -70,6 +77,62 @@ function showEntry() {
   if (musicWanted && settings.sound) { const kick = () => { unlock(); startMenuMusic(); }; window.addEventListener('pointerdown', kick, { once: true }); window.addEventListener('keydown', kick, { once: true }); startMenuMusic(); }
   startBackdrop();
 }
+// ===================== חשבון =====================
+function openAuth() {
+  stopBackdrop();
+  const entry = $('#entry');
+  $('#app').classList.add('hidden'); $('#app').innerHTML = '';
+  entry.classList.remove('hidden');
+  showAuth(entry, { logoSvg, onDone: (prof) => { showEntry(); if (prof) afterSignIn(); } });
+}
+async function afterSignIn() {
+  const guestN = Account.guestCareerCount();
+  if (guestN && countCareers() === 0) {
+    const ok = await confirmBox('קריירות מהמכשיר', `יש במכשיר ${guestN} קריירות ששיחקת כאורח. לצרף אותן למשתמש שלך?`, { ok: 'צרף', cancel: 'לא עכשיו' });
+    if (ok) { const k = Account.adoptGuest(); (async () => { for (const c of loadCareers()) { try { await Cloud.pushCareer(c); } catch (e) { /* ignore */ } } })(); toast(`צירפתי ${k} קריירות למשתמש`, 'ok'); showEntry(); }
+  }
+  syncFromCloud();
+}
+// מוריד מהשרת קריירות שנשמרו במכשיר אחר ועוד לא נמצאות כאן
+async function syncFromCloud() {
+  if (!Account.signedIn()) return;
+  try {
+    const rows = await Cloud.listCloud();
+    if (!rows || !rows.length) return;
+    const local = new Map(loadCareers().map((c) => [c.id, c.savedAt || 0]));
+    const need = rows.filter((r) => !local.has(r.id) || new Date(r.saved_at).getTime() > local.get(r.id) + 60000).slice(0, 3);
+    let got = 0;
+    for (const r of need) {
+      const c = await Cloud.pullCareer(r.id);
+      if (c) { saveCareer(c); got++; }
+    }
+    if (got) { toast(`עודכנו ${got} קריירות מהמשתמש שלך`, 'ok'); if (!$('#entry').classList.contains('hidden') && $('#entry .home')) showEntry(); }
+  } catch (e) { /* ignore */ }
+}
+function screenEntry() {
+  stopBackdrop();
+  const entry = $('#entry');
+  $('#app').classList.add('hidden'); $('#app').innerHTML = '';
+  entry.classList.remove('hidden');
+  return entry;
+}
+function openDashboard(startTab) {
+  if (!Account.signedIn()) return openAuth();
+  showDashboard(screenEntry(), { logoSvg, startTab, back: showEntry, onOpenLeaders: () => openLeaders(() => openDashboard()), onOpenFriends: () => openFriends(() => openDashboard()), onLogout: () => openAuth() });
+}
+function openLeaders(back) { showLeaderboards(screenEntry(), { back }); }
+function openFriends(back) { if (!Account.signedIn()) return openAuth(); showFriends(screenEntry(), { back }); }
+// רישום משחק בשרת אחרי שהסתיים. ההודעה מגיעה כשהשרת עונה.
+function reportOnline(res, info) {
+  if (!Account.signedIn() || !res || res.aborted) return false;
+  Account.reportMatch(res, info).then((r) => { toastServerResult(r); }).catch((e) => {
+    const m = e && e.message;
+    if (m === 'offline') toast('המשחק נשמר במכשיר. אין כרגע חיבור לשרת, אז הוא לא נספר לדירוג');
+    else toast(Account.errText(e), m === 'too_short' || m === 'too_fast' ? '' : 'err');
+  });
+  return true;
+}
+
 let heroLook = null;
 function go() { sfx('click'); unlock(); }
 // מסכי משנה (סטודיו, משחק מהיר) נבנים בתוך מעטפת קבועה עם רקע
@@ -187,7 +250,8 @@ function showBracket(T) {
       if (res.aborted) { showBracket(T); return; }
       const won = winner === T.my;
       const award = recordMatch({ my: res.my, op: res.op, hs, as, homeName: myPair[0], awayName: myPair[1], mineName: T.my, kind: 'cup', cupRound: T.round, cupWon: won && T.round === 2, myStrength: 0, oppStrength: 0, league: (CLUB_TEMPLATES.find((c) => c.name === T.my) || {}).league });
-      toastAward(award);
+      const tm = CLUB_TEMPLATES.find((c) => c.name === T.my), to = CLUB_TEMPLATES.find((c) => c.name === opp);
+      if (!reportOnline(res, { mode: 'cup', difficulty: settings.difficulty, myTeam: T.my, oppTeam: opp, myStrength: tm && tm.strength, oppStrength: to && to.strength, home, cupRound: T.round, cupWon: won && T.round === 2 })) toastAward(award);
       finishRound({ h: myPair[0], a: myPair[1], hs, as, pens, winner });
     });
   };
@@ -420,7 +484,8 @@ async function playQuick(qc, fx, q, after = null) {
         startBackdrop();
         if (res.aborted) { toast('יצאת מהמשחק'); return; }
         { const mine = qc.clubs[qc.club], op = qc.clubs[fx.opponent];
-          toastAward(recordMatch({ my: res.my, op: res.op, hs: fx.home ? res.my : res.op, as: fx.home ? res.op : res.my, homeName: fx.home ? qc.club : fx.opponent, awayName: fx.home ? fx.opponent : qc.club, mineName: qc.club, kind: q.training ? 'training' : 'quick', league: mine.league, myStrength: mine.strength, oppStrength: op.strength })); }
+          const award = recordMatch({ my: res.my, op: res.op, hs: fx.home ? res.my : res.op, as: fx.home ? res.op : res.my, homeName: fx.home ? qc.club : fx.opponent, awayName: fx.home ? fx.opponent : qc.club, mineName: qc.club, kind: q.training ? 'training' : 'quick', league: mine.league, myStrength: mine.strength, oppStrength: op.strength });
+          if (!reportOnline(res, { mode: q.training ? 'training' : 'quick', difficulty: settings.difficulty, myTeam: qc.club, oppTeam: fx.opponent, myStrength: mine.strength, oppStrength: op.strength, home: fx.home })) toastAward(award); }
         const hs = fx.home ? res.my : res.op, as = fx.home ? res.op : res.my;
         const homeName = fx.home ? qc.club : fx.opponent, awayName = fx.home ? fx.opponent : qc.club;
         const verdict = res.my > res.op ? '🏆 ניצחת!' : res.my === res.op ? '🤝 תיקו' : '😔 הפסד';
@@ -496,7 +561,8 @@ async function playMatch(fx) {
         renderShell();
         let pensText = '';
         if (res.pens) { const mp = fx.home ? res.pens[0] : res.pens[1], op = fx.home ? res.pens[1] : res.pens[0]; pensText = `${mp > op ? 'ניצחון' : 'הפסד'} בפנדלים ${mp}-${op}`; }
-        try { const mc = career.clubs[career.club], oc = career.clubs[fx.opponent]; recordMatch({ my: res.my, op: res.op, hs: fx.home ? res.my : res.op, as: fx.home ? res.op : res.my, homeName: fx.home ? career.club : fx.opponent, awayName: fx.home ? fx.opponent : career.club, mineName: career.club, kind: 'career', league: mc.league, myStrength: mc.strength, oppStrength: oc ? oc.strength : 0 }); } catch (e) { /* ignore */ }
+        try { const mc = career.clubs[career.club], oc = career.clubs[fx.opponent]; recordMatch({ my: res.my, op: res.op, hs: fx.home ? res.my : res.op, as: fx.home ? res.op : res.my, homeName: fx.home ? career.club : fx.opponent, awayName: fx.home ? fx.opponent : career.club, mineName: career.club, kind: 'career', league: mc.league, myStrength: mc.strength, oppStrength: oc ? oc.strength : 0 });
+          reportOnline(res, { mode: career.ultimate ? 'ultimate' : 'career', difficulty: career.difficulty, myTeam: career.club, oppTeam: res.oppName || fx.opponent, myStrength: mc.strength, oppStrength: oc ? oc.strength : 70, home: fx.home }); } catch (e) { /* ignore */ }
         showResultModal(trial ? { ...fx, opponent: res.oppName || fx.opponent } : fx, res.my, res.op, out, pensText);
         afterMatch(out);
       },
@@ -518,10 +584,10 @@ function openSettings() {
     <label class="f">איכות גרפיקה<select id="s-q"><option value="auto">אוטומטית</option><option value="high">גבוהה</option><option value="low">חסכונית</option></select></label>
     <div class="row" style="flex-wrap:wrap"><label class="check"><input type="checkbox" id="s-cer"> טקס פתיחה עם התקווה לפני כל משחק</label></div>
     <b style="font-size:14px">☁️ שמירה בענן</b>
-    <div class="grid" style="gap:6px"><span class="muted" style="font-size:13px">קוד הסנכרון שלך. כדי לשחק באותן קריירות במכשיר אחר, הכנס שם את אותו קוד. אל תשתף אותו עם אחרים.</span>
+    ${Account.signedIn() ? `<div class="grid" style="gap:6px"><span class="muted" style="font-size:13px">מחובר כ-<b dir="ltr">${escapeHtml(Account.current().username)}</b>. הקריירות נשמרות בחשבון ומתעדכנות בכל מכשיר שמתחברים ממנו.</span><span class="muted" id="s-cloud" style="font-size:12.5px"></span><div class="row"><button class="btn btn-ghost btn-sm" id="s-logout">יציאה מהמשתמש</button></div></div>` : `<div class="grid" style="gap:6px"><span class="muted" style="font-size:13px">קוד הסנכרון שלך. כדי לשחק באותן קריירות במכשיר אחר, הכנס שם את אותו קוד. אל תשתף אותו עם אחרים.</span>
       <div class="row"><code id="s-key" style="direction:ltr;font-size:12.5px;user-select:all;flex:1">${escapeHtml(Cloud.syncKey())}</code><button class="btn btn-ghost btn-sm" id="s-copy">העתק</button></div>
       <div class="row"><input type="text" id="s-newkey" dir="ltr" placeholder="NITAI-..." style="flex:1" autocomplete="off"><button class="btn btn-ghost btn-sm" id="s-usekey">השתמש בקוד</button></div>
-      <span class="muted" id="s-cloud" style="font-size:12.5px"></span></div>
+      <span class="muted" id="s-cloud" style="font-size:12.5px"></span></div>`}
     <b style="font-size:14px">♿ נגישות</b>
     <div class="row" style="flex-wrap:wrap"><label class="check"><input type="checkbox" id="s-big"> טקסט גדול</label><label class="check"><input type="checkbox" id="s-con"> ניגודיות גבוהה</label><label class="check"><input type="checkbox" id="s-rm"> פחות תנועה והבהובים</label></div>
     <label class="f">מצלמת משחק<select id="s-cam"><option value="broadcast">שידור (מומלץ)</option><option value="close">קרובה</option><option value="far">רחבה</option></select></label>
@@ -538,8 +604,9 @@ function openSettings() {
     const c = getCareer(); if (c && !$('#app').classList.contains('hidden')) { c.difficulty = settings.difficulty; save(); }
   };
   $$('select,input', m).forEach((x) => { if (x.id !== 's-newkey') x.addEventListener('change', upd); });
-  $('#s-copy', m).onclick = async () => { try { await navigator.clipboard.writeText(Cloud.syncKey()); toast('הקוד הועתק', 'ok'); } catch (e) { toast('סמן את הקוד והעתק ידנית'); } };
-  $('#s-usekey', m).onclick = () => { if (Cloud.setSyncKey($('#s-newkey', m).value)) { $('#s-key', m).textContent = Cloud.syncKey(); toast('הקוד עודכן. השמירות בענן של הקוד הזה יופיעו בטעינת קריירה.', 'ok'); } else toast('הקוד לא תקין. הוא מתחיל ב-NITAI-', 'err'); };
+  const lo = $('#s-logout', m); if (lo) lo.onclick = async () => { await Account.logout(); md.close(); openAuth(); };
+  if ($('#s-copy', m)) $('#s-copy', m).onclick = async () => { try { await navigator.clipboard.writeText(Cloud.syncKey()); toast('הקוד הועתק', 'ok'); } catch (e) { toast('סמן את הקוד והעתק ידנית'); } };
+  if ($('#s-usekey', m)) $('#s-usekey', m).onclick = () => { if (Cloud.setSyncKey($('#s-newkey', m).value)) { $('#s-key', m).textContent = Cloud.syncKey(); toast('הקוד עודכן. השמירות בענן של הקוד הזה יופיעו בטעינת קריירה.', 'ok'); } else toast('הקוד לא תקין. הוא מתחיל ב-NITAI-', 'err'); };
   const sc = $('#s-cloud', m); const off = Cloud.onCloudStatus((st) => { if (!sc.isConnected) { off(); return; } sc.textContent = st.state === 'saved' ? 'גיבוי אחרון לענן הצליח' : st.state === 'offline' ? 'כאן אין גישה לענן, השמירה בדפדפן בלבד' : st.state === 'error' ? 'הגיבוי האחרון לענן נכשל, ננסה שוב בשמירה הבאה' : ''; });
 }
 
@@ -547,12 +614,16 @@ function openSettings() {
 function boot() {
   applySettings();
   const hot = window.claude && window.claude.hot;
+  const signed = Account.restore();
   const start = (data) => {
     const id = data && data.careerId;
     const c = id && loadCareers().find((x) => x.id === id);
-    if (c) openCareer(c); else showEntry();
+    if (c) openCareer(c);
+    else if (signed || (data && data.skipAuth)) showEntry();
+    else openAuth();
+    if (signed) Account.refresh().then(() => { if ($('#entry .home')) showEntry(); syncFromCloud(); }).catch((e) => { if (e && e.message === 'not_signed_in') { toast(Account.ERR_HE.not_signed_in, 'err'); openAuth(); } });
   };
-  try { if (hot && hot.snapshot) hot.snapshot(() => ({ careerId: getCareer() && !$('#app').classList.contains('hidden') ? getCareer().id : null })); } catch (e) { /* ignore */ }
+  try { if (hot && hot.snapshot) hot.snapshot(() => ({ careerId: getCareer() && !$('#app').classList.contains('hidden') ? getCareer().id : null, skipAuth: !$('#entry .auth-card') })); } catch (e) { /* ignore */ }
   if (hot && hot.ready) hot.ready(start); else start((hot && hot.data) || {});
   window.addEventListener('pointerdown', unlock, { once: true });
   window.addEventListener('keydown', unlock, { once: true });

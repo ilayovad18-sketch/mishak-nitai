@@ -51,7 +51,7 @@ export function playerCard(p, club, extra = '') {
   </div>`;
 }
 
-const logoSvg = `<svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lgm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4ade80"/><stop offset="1" stop-color="#0ea5e9"/></linearGradient></defs><path d="M32 3 L58 12 L55 40 Q50 55 32 61 Q14 55 9 40 L6 12 Z" fill="url(#lgm)"/><path d="M32 3 L58 12 L55 40 Q50 55 32 61 Q14 55 9 40 L6 12 Z" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="2.5"/><circle cx="32" cy="31" r="13" fill="#fff"/><path d="M32 24 l6 4.4 -2.3 7 h-7.4 L26 28.4 Z" fill="#0b1220"/><path d="M32 18v6M38 28.4l6-2M35.7 35.4l3.6 5M28.3 35.4l-3.6 5M26 28.4l-6-2" stroke="#0b1220" stroke-width="1.8"/></svg>`;
+export const logoSvg = `<svg class="logo-mark" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lgm" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4ade80"/><stop offset="1" stop-color="#0ea5e9"/></linearGradient></defs><path d="M32 3 L58 12 L55 40 Q50 55 32 61 Q14 55 9 40 L6 12 Z" fill="url(#lgm)"/><path d="M32 3 L58 12 L55 40 Q50 55 32 61 Q14 55 9 40 L6 12 Z" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="2.5"/><circle cx="32" cy="31" r="13" fill="#fff"/><path d="M32 24 l6 4.4 -2.3 7 h-7.4 L26 28.4 Z" fill="#0b1220"/><path d="M32 18v6M38 28.4l6-2M35.7 35.4l3.6 5M28.3 35.4l-3.6 5M26 28.4l-6-2" stroke="#0b1220" stroke-width="1.8"/></svg>`;
 
 // איורים מקוריים לכרטיסי המצבים
 const ART = {
@@ -84,6 +84,8 @@ function timeAgo(ts) {
 export function renderHome(entry, ctx) {
   const prof = loadProfile();
   const lvl = levelOf(prof), prog = levelProgress(prof);
+  const acc = ctx.account || null;
+  const accProg = acc ? Math.max(0, Math.min(100, Math.round(((acc.xp - (acc.level_xp || 0)) / Math.max(1, (acc.next_level_xp || 1) - (acc.level_xp || 0))) * 100))) : 0;
   const mow = matchOfWeek();
   const dc = dailyChallenge();
   const dcDone = !!prof.daily[dc.key];
@@ -101,11 +103,13 @@ export function renderHome(entry, ctx) {
     <header class="topnav">
       <div class="brand">${logoSvg}<div><b>משחק ניתאי</b><span>אלוף הכדורגל • עונת 2026-27</span></div></div>
       <span class="sp"></span>
-      <button class="tn-btn coins" data-nav data-act="coins" title="מטבעות שמרוויחים ממשחקים"><span>🪙</span><bdi class="num">${prof.coins.toLocaleString('he-IL')}</bdi></button>
+      ${acc ? `<button class="tn-btn icon" data-nav data-act="leaders" aria-label="טבלאות דירוג" title="טבלאות דירוג">🏆</button><button class="tn-btn icon" data-nav data-act="friends" aria-label="חברים" title="חברים">👥</button>` : ''}
+      <button class="tn-btn coins" data-nav data-act="coins" title="מטבעות שמרוויחים ממשחקים"><span>🪙</span><bdi class="num">${(acc ? acc.coins || 0 : prof.coins).toLocaleString('he-IL')}</bdi></button>
       <button class="tn-btn icon" data-nav data-act="music" aria-label="מוזיקת רקע">${ctx.musicOn ? '🔊' : '🔇'}</button>
       <button class="tn-btn icon bell" data-nav data-act="news" aria-label="הודעות">🔔${unread ? `<i class="badge">${unread}</i>` : ''}</button>
       <button class="tn-btn icon" data-nav data-act="settings" aria-label="הגדרות">⚙️</button>
-      <button class="tn-btn profile" data-nav data-act="profile"><span class="ava">${portraitSvg({ name: prof.name, ...prof.avatar }, '#16a34a')}</span><span class="pinfo"><b>${escapeHtml(prof.name)}</b><span class="lvl">רמה <bdi class="num">${lvl}</bdi><i class="xpbar"><i style="width:${Math.round(prog * 100)}%"></i></i></span></span></button>
+      ${acc ? `<button class="tn-btn profile" data-nav data-act="profile" title="הפרופיל שלי"><span class="ava">${portraitSvg({ name: acc.display_name, skin: (acc.avatar || {}).skin || 'tan', hair: (acc.avatar || {}).hair || 'short', hairColor: (acc.avatar || {}).hairColor }, (acc.avatar || {}).shirt || '#16a34a')}</span><span class="pinfo"><b>${escapeHtml(acc.display_name)}</b><span class="lvl">${ctx.divBadge || ''} רמה <bdi class="num">${acc.level}</bdi><i class="xpbar"><i style="width:${accProg}%"></i></i></span></span></button>`
+        : `<button class="tn-btn signin" data-nav data-act="signin" title="כניסה או משתמש חדש">🔑 כניסה</button><button class="tn-btn profile" data-nav data-act="profile"><span class="ava">${portraitSvg({ name: prof.name, ...prof.avatar }, '#16a34a')}</span><span class="pinfo"><b>${escapeHtml(prof.name)}</b><span class="lvl">אורח • רמה <bdi class="num">${lvl}</bdi><i class="xpbar"><i style="width:${Math.round(prog * 100)}%"></i></i></span></span></button>`}
     </header>
 
     <div class="home-main">
@@ -123,6 +127,7 @@ export function renderHome(entry, ctx) {
 
       <aside class="activity">
         <h3>הפעילות שלי</h3>
+        ${acc ? `<button class="act-card row rank-card" data-nav data-act="profile"><span class="rk-badge">${ctx.divBadge || ''}</span><span><span class="act-l">הדירוג שלי</span><b><bdi class="num">${acc.rating}</bdi> • מקום <bdi class="num">${acc.global_rank}</bdi> בעולם</b><span class="muted" style="font-size:12px"><bdi class="num">${acc.wins}</bdi> ניצחונות מתוך <bdi class="num">${acc.matches}</bdi> משחקים</span></span></button>` : `<button class="act-card row" data-nav data-act="signin"><span style="font-size:26px">🔑</span><span><span class="act-l">משחק כאורח</span><b>כניסה כדי לשמור דירוג והישגים</b></span></button>`}
         ${prof.last ? `<button class="act-card" data-nav data-act="rematch"><span class="act-l">המשחק האחרון • ${escapeHtml(timeAgo(prof.last.at))}</span><span class="act-score"><bdi>${escapeHtml(prof.last.home)}</bdi> <b class="num">${prof.last.hs} - ${prof.last.as}</b> <bdi>${escapeHtml(prof.last.away)}</bdi></span><span class="act-go">שחק שוב ←</span></button>` : '<div class="act-card empty"><span class="act-l">עוד לא שיחקת</span><span>המשחק הראשון שלך יופיע כאן</span></div>'}
         ${lastTeamT ? `<button class="act-card row" data-nav data-act="lastTeam">${crestImg(clubOf(lastTeamT), 38)}<span><span class="act-l">הקבוצה האחרונה</span><b>${escapeHtml(lastTeamT.name)}</b></span></button>` : ''}
         ${ls ? `<button class="act-card row cont" data-nav data-act="continue">${lsClub ? crestImg(lsClub, 38) : '📂'}<span><span class="act-l">המשך קריירה</span><b>${escapeHtml(ls.club || ls.name || '')}</b><span class="muted" style="font-size:12px">עונה <bdi class="num">${ls.season || 1}</bdi></span></span></button>` : `<button class="act-card row" data-nav data-act="career"><span style="font-size:26px">👔</span><span><span class="act-l">אין קריירה שמורה</span><b>התחל קריירה חדשה</b></span></button>`}
@@ -153,7 +158,10 @@ export function renderHome(entry, ctx) {
   $$('[data-act]', entry).forEach((b) => b.addEventListener('click', () => {
     const act = b.dataset.act;
     if (act === 'news') return showNews(ctx);
-    if (act === 'profile') return showProfile(ctx);
+    if (act === 'profile') return acc && A.dashboard ? A.dashboard() : showProfile(ctx);
+    if (act === 'leaders' && A.leaders) return A.leaders();
+    if (act === 'friends' && A.friends) return A.friends();
+    if (act === 'signin' && A.signin) return A.signin();
     if (act === 'coins') return showCoins(ctx);
     if (act === 'rematch' && prof.last) return A.quickWith(prof.last.home, prof.last.away, prof.last.mine === prof.last.home ? 'home' : 'away');
     if (act === 'lastTeam' && lastTeamT) return A.quickWith(lastTeamT.name, null, 'home');

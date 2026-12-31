@@ -50,7 +50,7 @@ export class Sim {
     this.switchCd = 0;
     this.restart = null;
     this.goalInfo = null;
-    this.stats = this.players.map(() => ({ goals: 0, assists: 0, shots: 0, onTarget: 0, passes: 0, tackles: 0, saves: 0 }));
+    this.stats = this.players.map(() => ({ goals: 0, assists: 0, shots: 0, onTarget: 0, passes: 0, passOk: 0, tackles: 0, saves: 0 }));
     this.possTime = [0, 0];
     this.kickoff(0);
   }
@@ -516,7 +516,7 @@ export class Sim {
     b.vx = ndx * speed; b.vz = ndz * speed;
     b.vy = lofted ? (G * (l / speed)) / 2 : 0.6;
     b.spin = 0; b.shot = null;
-    b.passTarget = t; b.lastPasser = p; b.lastPassT = this.clock;
+    b.passTarget = t; b.lastPasser = p; b.lastPassT = this.clock; b.passPending = p;
     p.act = { type: 'pass', dur: 0.32, left: this.rng() < 0.3 }; p.actT = 0;
     p.heading = Math.atan2(ndx, ndz);
     this.stats[p.id].passes++;
@@ -838,6 +838,9 @@ export class Sim {
     // side: באיזה קצה הכדור נכנס. הקבוצה שתוקפת לכיוון הזה מקבלת שער
     const team = side === 1 ? 0 : 1;
     this.score[team]++;
+    // הפיגור הכי גדול של כל קבוצה במשחק, כדי לזהות מהפך
+    if (!this.maxBehind) this.maxBehind = [0, 0];
+    this.maxBehind[1 - team] = Math.max(this.maxBehind[1 - team], this.score[team] - this.score[1 - team]);
     const b = this.ball;
     const scorer = b.lastKicker && b.lastKicker.team === team ? b.lastKicker : this.players.filter((p) => p.team === team && !p.isGK).sort((a, c) => len(a.x - b.x, a.z - b.z) - len(c.x - b.x, c.z - b.z))[0];
     const own = b.lastKicker && b.lastKicker.team !== team;
@@ -921,6 +924,8 @@ export class Sim {
     }
     if (b.passTarget && b.passTarget !== best && best.team !== b.lastTeam && bs > 18 && this.rng() < 0.4) return;
     const prevTeam = b.lastTeam;
+    if (b.passPending && b.passPending !== best && b.passPending.team === best.team && this.stats[b.passPending.id]) this.stats[b.passPending.id].passOk++;
+    b.passPending = null;
     b.owner = best; b.lastTeam = best.team; b.passTarget = null; b.shot = null; b.spin = 0;
     if (best.team !== prevTeam) this.emit('intercept', { p: best });
     if (best.team === this.userTeam && !this.fixedControl) this.setControlled(best);
@@ -938,8 +943,14 @@ export class Sim {
     return old;
   }
 
-  userTeamStats() {
-    const s = { goals: 0, assists: 0 };
+  // סיכום קבוצתי לכל קבוצה: לשמירה בפרופיל ובהיסטוריית המשחקים
+  teamStats(team) {
+    const s = { shots: 0, onTarget: 0, passes: 0, passOk: 0, tackles: 0, saves: 0 };
+    this.players.forEach((p, i) => { if (p.team !== team) return; const x = this.stats[i]; for (const k in s) s[k] += x[k] || 0; });
+    const tot = this.possTime[0] + this.possTime[1] || 1;
+    s.possession = Math.round((this.possTime[team] / tot) * 100);
+    s.passAcc = s.passes ? Math.round((Math.min(s.passOk, s.passes) / s.passes) * 100) : 0;
     return s;
   }
+  userTeamStats() { return this.teamStats(this.userTeam); }
 }

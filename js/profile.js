@@ -1,12 +1,14 @@
 // פרופיל המשתמש במסך הבית: רמה, מטבעות, משחק אחרון, הישגים ואתגר יומי. נשמר בדפדפן.
-const KEY = 'mishak_nitai_profile_v1';
+import { scoped } from './storage.js';
+const KEY_BASE = 'mishak_nitai_profile_v1';
+const KEY = () => scoped(KEY_BASE);
 
 const DEFAULT = { name: 'ניתאי', avatar: { skin: 'tan', hair: 'short', hairColor: '#1c1917' }, xp: 0, coins: 500, matches: 0, wins: 0, draws: 0, goals: 0, last: null, lastTeam: null, achievements: [], daily: {}, seenNews: 0 };
 
 export function loadProfile() {
-  try { const p = JSON.parse(localStorage.getItem(KEY) || 'null'); return { ...DEFAULT, ...(p || {}) }; } catch (e) { return { ...DEFAULT }; }
+  try { const p = JSON.parse(localStorage.getItem(KEY()) || 'null'); return { ...DEFAULT, ...(p || {}) }; } catch (e) { return { ...DEFAULT }; }
 }
-export function saveProfile(p) { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch (e) { /* ignore */ } }
+export function saveProfile(p) { try { localStorage.setItem(KEY(), JSON.stringify(p)); } catch (e) { /* ignore */ } }
 
 export const XP_PER_LEVEL = 300;
 export function levelOf(p) { return Math.floor(p.xp / XP_PER_LEVEL) + 1; }

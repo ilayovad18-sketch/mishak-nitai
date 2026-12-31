@@ -8,6 +8,23 @@ export const KEYS = {
   logos: 'champ_soccer_club_logos_v2',
 };
 
+// כל משתמש מחובר מקבל אזור שמירה משלו במכשיר. אורח משתמש באזור הרגיל.
+let SCOPE = '';
+export function setScope(id) { SCOPE = id ? String(id).replace(/[^a-zA-Z0-9-]/g, '') : ''; }
+export function getScope() { return SCOPE; }
+export function scoped(key) { return SCOPE ? `${key}__u_${SCOPE}` : key; }
+const CK = () => scoped(KEYS.careers);
+// קריירות מהמכשיר שנשמרו לפני הכניסה לחשבון
+export function guestCareers() { const l = safeGetStorage(KEYS.careers, []); return Array.isArray(l) ? l : []; }
+export function adoptGuestCareers() {
+  if (!SCOPE) return 0;
+  const mine = safeGetStorage(CK(), []) || [];
+  const add = guestCareers().filter((c) => !mine.some((m) => m.id === c.id));
+  if (!add.length) return 0;
+  safeSetStorage(CK(), mine.concat(add));
+  return add.length;
+}
+
 const memoryStore = new Map();
 let storageOk = null;
 
@@ -102,28 +119,28 @@ export function unpackCareer(c) {
 }
 
 export function countCareers() {
-  const list = safeGetStorage(KEYS.careers, []);
+  const list = safeGetStorage(CK(), []);
   return Array.isArray(list) ? list.length : 0;
 }
 
 export function loadCareers() {
-  const list = safeGetStorage(KEYS.careers, []);
+  const list = safeGetStorage(CK(), []);
   return Array.isArray(list) ? list.map(unpackCareer) : [];
 }
 
 export function saveCareer(career) {
-  const list = safeGetStorage(KEYS.careers, []) || [];
+  const list = safeGetStorage(CK(), []) || [];
   const copy = packCareer(JSON.parse(JSON.stringify(career)));
   if (copy.match) { copy.match.running = false; copy.match.paused = false; }
   copy.savedAt = Date.now();
   const i = list.findIndex((c) => c.id === copy.id);
   if (i >= 0) list[i] = copy; else list.push(copy);
-  const ok = safeSetStorage(KEYS.careers, list);
+  const ok = safeSetStorage(CK(), list);
   return ok;
 }
 
 export function deleteCareer(id) {
-  safeSetStorage(KEYS.careers, (safeGetStorage(KEYS.careers, []) || []).filter((c) => c.id !== id));
+  safeSetStorage(CK(), (safeGetStorage(CK(), []) || []).filter((c) => c.id !== id));
 }
 
 // ---- תמונות ----

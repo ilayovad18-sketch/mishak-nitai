@@ -91,6 +91,7 @@ class Game {
     if (this.settings.ceremony !== false && !this.trial) { this.phase = 'ceremony'; this.setupCeremony(); }
     else { this.comment(this.venue && this.venue.stadium ? `ערב כדורגל ב${this.venue.stadium}! ${line('intro')}` : line('intro'), true); sfx('roar'); }
     this.last = performance.now();
+    this.startedAt = this.last;
     this.loop = this.loop.bind(this);
     requestAnimationFrame(this.loop);
   }
@@ -841,7 +842,7 @@ class Game {
     this.el.slot.appendChild(div);
     div.querySelector('#res-cont').addEventListener('click', () => {
       sfx('click');
-      const res = { my, op, rating: rt.rating, userGoals: rt.goals || 0, userAssists: rt.assists || 0, oppName: this.fixture.opponent };
+      const res = { my, op, rating: rt.rating, userGoals: rt.goals || 0, userAssists: rt.assists || 0, oppName: this.fixture.opponent, team: this.sim.teamStats(0), oppTeam: this.sim.teamStats(1), realSeconds: Math.round((performance.now() - (this.startedAt || performance.now())) / 1000), comeback: !!(this.sim.maxBehind && this.sim.maxBehind[0] > 0 && my > op) };
       if (this.pens) res.pens = this.fixture.home ? this.pens : [this.pens[1], this.pens[0]];
       this.finish(res);
     });
