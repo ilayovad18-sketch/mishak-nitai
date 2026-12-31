@@ -68,7 +68,7 @@ function showEntry() {
       create: () => { go(); showCreateClub(); },
       tournament: () => { go(); showTournament(); },
       training: () => { go(); showTraining(); },
-      clubs: () => { go(); comingSoon('משחק עם חבר', 'שני שחקנים על אותו מכשיר, כל אחד עם קבוצה משלו. זה השלב הבא בתוכנית, והוא עוד לא מוכן.'); },
+      clubs: () => { go(); showQuickMatch({ two: true }); },
       online: () => { go(); comingSoon('אונליין', 'משחק מול שחקנים אחרים ברשת צריך שרתי משחק, ואותם עוד לא בנינו. בינתיים אפשר לשחק נגד המחשב בכל המצבים.'); },
       settings: () => openSettings(),
       load: () => showLoad(),
@@ -512,7 +512,7 @@ function showCreateClub() {
 function showQuickMatch(pre = {}) {
   stopBackdrop();
   const tH = pre.h && CLUB_TEMPLATES.find((c) => c.name === pre.h), tA = pre.a && CLUB_TEMPLATES.find((c) => c.name === pre.a);
-  const q = { hl: tH ? tH.league : 'israel', h: tH ? tH.name : null, al: tA ? tA.league : 'premier', a: tA ? tA.name : null, side: pre.side || 'home', ceremony: settings.ceremony !== false };
+  const q = { hl: tH ? tH.league : 'israel', h: tH ? tH.name : null, al: tA ? tA.league : 'premier', a: tA ? tA.name : null, side: pre.side || 'home', ceremony: settings.ceremony !== false, two: !!pre.two };
   const entry = $('#entry');
   const pickClub = (lk, cur, avoid) => {
     const list = CLUB_TEMPLATES.filter((c) => c.league === lk).sort((x, y) => y.strength - x.strength);
@@ -529,7 +529,7 @@ function showQuickMatch(pre = {}) {
     q.a = pickClub(q.al, q.a, q.h);
     shellOf(entry).innerHTML = `
       <div class="row" style="margin-bottom:14px"><button class="btn btn-ghost btn-sm" id="qm-back">→ חזרה</button><h2 style="font-size:24px;font-weight:900">🎮 משחק מהיר</h2></div>
-      <div class="pk-stage qm-grid">${sideHtml('h', q.hl, q.h, `🏠 קבוצת הבית${q.side === 'home' ? ' • אני' : ''}`)}<div class="qm-vs"><span>VS</span><button class="pk-swap" id="qm-swap" aria-label="החלפת צדדים">⇄</button><span class="pk-mine">${q.side === 'home' ? 'אני בבית' : 'אני בחוץ'}</span><button class="pk-ready" id="qm-ready">מוכן ✔</button></div>${sideHtml('a', q.al, q.a, `✈️ קבוצת החוץ${q.side === 'away' ? ' • אני' : ''}`)}</div>
+      <div class="pk-stage qm-grid">${sideHtml('h', q.hl, q.h, `🏠 קבוצת הבית${q.side === 'home' ? ' • אני' : ''}`)}<div class="qm-vs"><span>VS</span><button class="pk-swap" id="qm-swap" aria-label="החלפת צדדים">⇄</button><span class="pk-mine">${q.two ? 'שחקן 1 בבית • שחקן 2 בחוץ' : q.side === 'home' ? 'אני בבית' : 'אני בחוץ'}</span><button class="pk-ready" id="qm-ready">מוכן ✔</button></div>${sideHtml('a', q.al, q.a, `✈️ קבוצת החוץ${q.side === 'away' ? ' • אני' : ''}`)}</div>
       <div class="card" style="margin-top:12px"><div class="row" style="flex-wrap:wrap;gap:12px">
         <div><b style="font-size:13px;color:#cbd5e1">אני משחק עם</b><div class="opt-row" style="margin-top:5px"><button class="opt ${q.side === 'home' ? 'on' : ''}" data-side="home">קבוצת הבית</button><button class="opt ${q.side === 'away' ? 'on' : ''}" data-side="away">קבוצת החוץ</button></div></div>
         <label class="f" style="width:auto">רמת קושי<select id="qm-diff">${Object.entries(C.DIFFICULTY).map(([k, d]) => `<option value="${k}" ${settings.difficulty === k ? 'selected' : ''}>${d.label}</option>`).join('')}</select></label>
@@ -537,7 +537,11 @@ function showQuickMatch(pre = {}) {
         <label class="f" style="width:auto">סגנון<select id="qm-style">${Object.entries(STYLES).map(([k, s]) => `<option value="${k}" ${(q.style || 'balanced') === k ? 'selected' : ''}>${s.name}</option>`).join('')}</select></label>
         <label class="f" style="width:auto">המדים שלי<select id="qm-kit"><option value="home" ${q.kit !== 'away' ? 'selected' : ''}>בית</option><option value="away" ${q.kit === 'away' ? 'selected' : ''}>חוץ</option></select></label>
         <label class="f" style="width:auto">אצטדיון<select id="qm-stad"><option value="">של קבוצת הבית</option>${[...new Map(CLUB_TEMPLATES.map((c) => [c.stadium, c])).values()].sort((x, y) => y.capacity - x.capacity).map((c) => `<option value="${escapeHtml(c.name)}" ${q.stad === c.name ? 'selected' : ''}>${escapeHtml(c.stadium)} (${Math.round(c.capacity / 1000)} אלף)</option>`).join('')}</select></label>
+        <label class="f" style="width:auto">מזג אוויר<select id="qm-wx">${[['auto', 'אקראי'], ['clear', '☀️ בהיר'], ['rain', '🌧️ גשם'], ['snow', '❄️ שלג']].map(([k, l]) => `<option value="${k}" ${(q.weather || 'auto') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="f" style="width:auto">שעה<select id="qm-time">${[['auto', 'אקראי'], ['day', 'יום'], ['evening', 'ערב'], ['night', '🌙 לילה']].map(([k, l]) => `<option value="${k}" ${(q.time || 'auto') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="check"><input type="checkbox" id="qm-cer" ${q.ceremony ? 'checked' : ''}> טקס פתיחה עם התקווה</label>
+        <label class="check qm-two"><input type="checkbox" id="qm-two" ${q.two ? 'checked' : ''}> 👥 שני שחקנים על אותו מכשיר</label>
+        ${q.two ? `<div class="qm-two-help"><div><b>שחקן 1 (בית)</b> W A S D לתנועה • J בעיטה (להחזיק) • K מסירה • I עומק • L הגבהה • Shift שמאלי ספרינט • Q החלפה</div><div><b>שחקן 2 (חוץ)</b> החצים לתנועה • / בעיטה (להחזיק) • . מסירה • ; עומק • ' הגבהה • Shift ימני ספרינט • Enter החלפה</div><div class="muted">אפשר גם שני שלטי משחק: השלט הראשון לבית והשני לחוץ. בטלפון בלי מקלדת או שלטים, רק שחקן 1 משחק.</div></div>` : ''}
         <span class="sp"></span><button class="btn btn-ghost" id="qm-rand">🎲 הגרל</button><button class="btn btn-primary btn-lg" id="qm-go">⚽ שחק עכשיו</button>
       </div></div>`;
     const sh = entry.querySelector('.entry-shell');
@@ -551,6 +555,9 @@ function showQuickMatch(pre = {}) {
     });
     $('#qm-swap', sh).onclick = () => { q.side = q.side === 'home' ? 'away' : 'home'; sfx('click'); render(); };
     $('#qm-cer', sh).addEventListener('change', (e) => { q.ceremony = e.target.checked; });
+    $('#qm-two', sh).addEventListener('change', (e) => { q.two = e.target.checked; if (q.two) q.side = 'home'; render(); });
+    $('#qm-wx', sh).addEventListener('change', (e) => { q.weather = e.target.value; });
+    $('#qm-time', sh).addEventListener('change', (e) => { q.time = e.target.value; });
     $('#qm-form', sh).addEventListener('change', (e) => { q.form = e.target.value; });
     $('#qm-style', sh).addEventListener('change', (e) => { q.style = e.target.value; });
     $('#qm-kit', sh).addEventListener('change', (e) => { q.kit = e.target.value; });
@@ -573,7 +580,7 @@ function startQuick(q, after = null) {
   if (q.stad) { const t = CLUB_TEMPLATES.find((c) => c.name === q.stad); if (t) { H.stadium = t.stadium; H.capacity = t.capacity; } }
   const qc = { id: 'quick', quick: true, mode: 'manager', name: 'אני', clubs: { [H.name]: H, [A.name]: A }, club: mine.name, league: mine.league, difficulty: settings.difficulty, commentary: settings.commentary, selectedKit: q.kit === 'away' ? 'away' : 'home', opponentKit: 'auto', look: { skin: 'tan', hair: 'short', boots: '#22c55e' } };
   if (q.training) opp.players.forEach((p) => { p.ovr = Math.max(40, p.ovr - 12); p.stats = p.stats.map((x) => Math.max(30, x - 12)); });
-  const fx = { opponent: opp.name, home: q.side === 'home', comp: 'friendly', compLabel: q.cup ? q.cup.label : q.training ? 'משחק אימון' : 'משחק ידידות', day: 1, knockout: !!q.cup };
+  const fx = { opponent: opp.name, home: q.side === 'home', comp: 'friendly', compLabel: q.cup ? q.cup.label : q.training ? 'משחק אימון' : 'משחק ידידות', day: 1 + Math.floor(Math.random() * 300), knockout: !!q.cup, weather: q.weather || 'auto', time: q.time || 'auto', twoPlayer: !!q.two };
   playQuick(qc, fx, q, after);
 }
 

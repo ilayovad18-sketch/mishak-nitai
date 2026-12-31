@@ -21,7 +21,12 @@ function segDist(px, pz, ax, az, bx, bz) {
 }
 
 export class Sim {
-  constructor({ teams, diff, userTeam = 0, mode = 'manager', userIdx = 9, matchSeconds = 90, rng = Math.random, onEvent = () => {} }) {
+  constructor({ teams, diff, userTeam = 0, mode = 'manager', userIdx = 9, matchSeconds = 90, rng = Math.random, onEvent = () => {}, twoPlayer = false }) {
+    // שני שחקנים על אותו מכשיר: לכל קבוצה יש שחקן נשלט משלה
+    this.ctrl = [null, null];
+    this.two = !!twoPlayer;
+    this.humanTeams = this.two ? [0, 1] : [userTeam];
+    this.switchCds = [0, 0];
     this.teams = teams;
     this.diff = diff;
     this.userTeam = userTeam;
@@ -51,6 +56,7 @@ export class Sim {
       });
     });
     this.controlled = mode === 'player' ? this.players.find((p) => p.team === userTeam && p.data.isUser) || this.players[userIdx] : this.players[userIdx];
+    if (this.two) this.ctrl[1] = this.players.find((p) => p.team === 1 && p.slot === userIdx) || this.players.find((p) => p.team === 1 && !p.isGK);
     this.fixedControl = mode === 'player';
     this.requestPass = 0;
     this.switchCd = 0;
@@ -100,10 +106,11 @@ export class Sim {
     this.kickoffTeam = team;
     if (this.half === 2 && !this.h2) { this.h2 = true; this.min = 45; for (const p of this.players) p.stamina = Math.min(100, p.stamina + 7); }
     this.restart = null;
-    if (team === this.userTeam && !this.fixedControl) this.setControlled(taker);
+    if (this.humanTeams.includes(team) && !this.fixedControl) this.setControlled(taker);
   }
 
-  setControlled(p) { if (p && p.team === this.userTeam) this.controlled = p; }
+  setControlled(p) { if (p && this.humanTeams.includes(p.team)) this.ctrl[p.team] = p; }
+  isCtrl(p) { return !!p && this.humanTeams.includes(p.team) && this.ctrl[p.team] === p; }
 
   beginRestart(kind, team, x, z) {
     const b = this.ball;
@@ -120,21 +127,21 @@ export class Sim {
     taker.vx = taker.vz = 0;
     this.restart = { kind, team, taker, t: 0 };
     this.state = 'restart'; this.stateT = 0;
-    if (team === this.userTeam && !this.fixedControl) this.setControlled(taker);
+    if (this.humanTeams.includes(team) && !this.fixedControl) this.setControlled(taker);
     this.emit('restart', { kind, team });
   }
 
   // ---------- צעד סימולציה ----------
-  step(dt, input) {
+  step(dt, input, input2 = null) {
     this.stateT += dt;
     if (this.state === 'play' || this.state === 'restart' || this.state === 'kickoff') {
       if (this.state === 'play') { this.clock += dt; this.min += dt * this.rate; }
       if (this.ball.owner) this.possTime[this.ball.owner.team] += dt;
     }
     if (this.state === 'kickoff' && this.stateT > 0.9) this.state = 'play';
-    if (this.state === 'restart' && this.restart) this.updateRestart(dt, input);
+    if (this.state === 'restart' && this.restart) { if (this.two && this.restart.team === 1) this.asTeam(1, () => this.updateRestart(dt, input2)); else this.updateRestart(dt, input); }
 
-    this.switchCd -= dt;
+    this.switchCds[0] -= dt; this.switchCds[1] -= dt;
     this.requestPass = Math.max(0, this.requestPass - dt);
     const live = this.state === 'play' || this.state === 'restart' || this.state === 'kickoff';
     for (const p of this.on) {
@@ -143,6 +150,7 @@ export class Sim {
     }
     if (live) {
       this.updateControlled(dt, input);
+      if (this.two) this.asTeam(1, () => this.updateControlled(dt, input2));
       this.updateAI(dt);
     } else if (this.state === 'goal') {
       this.updateCelebration(dt);
@@ -293,8 +301,7 @@ export class Sim {
       chasers[team] = best; seconds[team] = sec;
     }
     for (const p of this.on) {
-      if (p === this.controlled && !this.fixedControl && p.userDriven) { p.userDriven = false; continue; }
-      if (p === this.controlled && this.fixedControl && p.userDriven) { p.userDriven = false; continue; }
+      if (this.isCtrl(p) && p.userDriven) { p.userDriven = false; continue; }
       p.userDriven = false;
       if (p.stun > 0 || (p.act && p.act.type === 'slide')) { p.tvx = p.vx * 0.9; p.tvz = p.vz * 0.9; continue; }
       if (p.isGK) { this.aiKeeper(p, dt); continue; }
@@ -385,7 +392,7 @@ export class Sim {
       carrier.stun = 0.55; p.kickCd = 0.4;
       this.stats[p.id].tackles++;
       this.emit('tackle', { p, from: carrier });
-      if (p.team === this.userTeam && !this.fixedControl) this.setControlled(p);
+      if (this.humanTeams.includes(p.team) && !this.fixedControl) this.setControlled(p);
     } else {
       p.kickCd = 0.22;
       if (!p.isGK && this.checkFoul(p, carrier, false)) p.kickCd = 1.2;
@@ -405,7 +412,7 @@ export class Sim {
   aiCarrier(p, dt) {
     const b = this.ball;
     if (this.state === 'kickoff') {
-      if (this.stateT > 0.55 && (p.team !== this.userTeam || p !== this.controlled)) { this.state = 'play'; const t = this.on.find((q) => q.team === p.team && q.anchor && q !== p) || this.nearestMate(p); this.pass(p, t, false); }
+      if (this.stateT > 0.55 && !this.isCtrl(p)) { this.state = 'play'; const t = this.on.find((q) => q.team === p.team && q.anchor && q !== p) || this.nearestMate(p); this.pass(p, t, false); }
       p.tvx = p.tvz = 0;
       return;
     }
@@ -570,7 +577,7 @@ export class Sim {
     p.heading = Math.atan2(ndx, ndz);
     this.stats[p.id].passes++;
     this.emit('pass', { p, t, lofted });
-    if (t.team === this.userTeam && !this.fixedControl) this.pendingSwitch = t;
+    if (t.team === this.userTeam && !this.fixedControl && !this.two) this.pendingSwitch = t;
   }
 
   lob(p, t) { this.pass(p, t, true); }
@@ -874,8 +881,8 @@ export class Sim {
       b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h;
       if (b.y < BALL_R) {
         b.y = BALL_R;
-        if (b.vy < -1.6) { b.vy *= BOUNCE; this.emit('bounce'); } else b.vy = 0;
-        const f = Math.pow(FRICTION, h * 8);
+        if (b.vy < -1.6) { b.vy *= this.pitch ? this.pitch.bounce : BOUNCE; this.emit('bounce'); } else b.vy = 0;
+        const f = Math.pow(this.pitch ? this.pitch.friction : FRICTION, h * 8);
         b.vx *= f; b.vz *= f;
       } else { const f = Math.pow(0.995, h * 60); b.vx *= f; b.vz *= f; }
       if (this.collideGoal(px)) break;
@@ -1048,7 +1055,7 @@ export class Sim {
       if (oc.margin > -0.6) this.varPending = { ...oc, x: best.x, z: best.z };
     }
     if (best.team !== prevTeam) this.emit('intercept', { p: best });
-    if (best.team === this.userTeam && !this.fixedControl) this.setControlled(best);
+    if (this.humanTeams.includes(best.team) && !this.fixedControl) this.setControlled(best);
   }
 
   // ---------- חילופים ----------
@@ -1165,7 +1172,7 @@ Sim.prototype.beginPenalty = function (team) {
   const taker = this.on.filter((q) => q.team === team && !q.isGK).sort((a, b) => this.stat(b, 1) - this.stat(a, 1))[0] || r.taker;
   r.taker = taker; this.ball.owner = taker;
   taker.x = spotX - d * 0.7; taker.z = 0; taker.heading = d > 0 ? Math.PI / 2 : -Math.PI / 2;
-  if (team === this.userTeam && !this.fixedControl) this.setControlled(taker);
+  if (this.humanTeams.includes(team) && !this.fixedControl) this.setControlled(taker);
   this.placeForPenalty();
   this.emit('penalty', { team, taker });
 };
@@ -1215,4 +1222,14 @@ Sim.prototype.fitnessReport = function (team) {
     if (p.hurt) injured[p.data.id] = p.injury;
   }
   return { stamina, injured };
+};
+
+// הקבוצה של השחקן הנשלט: controlled ו-switchCd שייכים לקבוצה שמשחקת עכשיו
+Object.defineProperty(Sim.prototype, 'controlled', { get() { return this.ctrl[this.userTeam]; }, set(v) { this.ctrl[this.userTeam] = v; } });
+Object.defineProperty(Sim.prototype, 'switchCd', { get() { return this.switchCds[this.userTeam]; }, set(v) { this.switchCds[this.userTeam] = v; } });
+// מריץ פעולה כאילו team היא הקבוצה של המשתמש (לשחקן השני)
+Sim.prototype.asTeam = function (team, fn) {
+  const save = this.userTeam;
+  this.userTeam = team;
+  try { fn(); } finally { this.userTeam = save; }
 };

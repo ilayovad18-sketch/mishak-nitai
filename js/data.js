@@ -28,6 +28,7 @@ export const DATA_NOTE = 'סגלים אמיתיים לעונת 2026-27 לפי ו
 export const COMPS = {
   league: { label: 'ליגה', cls: 'c-league' },
   ucl: { label: 'גביע האלופות', cls: 'c-ucl' },
+  ecl: { label: 'הגביע היבשתי', cls: 'c-ecl' },
   cwc: { label: 'מונדיאל המועדונים', cls: 'c-cwc' },
   trial: { label: 'משחק מבחן', cls: 'c-trial' },
   friendly: { label: 'משחק ידידות', cls: 'c-trial' },

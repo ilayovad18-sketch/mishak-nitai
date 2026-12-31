@@ -29,8 +29,13 @@ const SAT0 = 2; // 2 בינואר 2027 הוא שבת
 const WED0 = 6; // 6 בינואר 2027 הוא יום רביעי
 const UCL_DAYS = [WED0 + 7 * 8, WED0 + 7 * 15, WED0 + 7 * 22, WED0 + 7 * 28];
 const CWC_DAYS = [WED0 + 7 * 31, WED0 + 7 * 36, WED0 + 7 * 40, WED0 + 7 * 44];
+// הגביע היבשתי: הגביע השני, ביום חמישי בשבוע שאחרי גביע האלופות
+const ECL_DAYS = [WED0 + 1 + 7 * 9, WED0 + 1 + 7 * 16, WED0 + 1 + 7 * 23, WED0 + 1 + 7 * 29];
+export const CUP_KEYS = ['ucl', 'ecl', 'cwc'];
 
 export function transferWindowOpen(day) { return (day >= 1 && day <= 45) || (day >= 166 && day <= 243); }
+// כמה ימים נשארו עד שהחלון נסגר (0 ביום הסגירה). null כשהחלון סגור
+export function daysToDeadline(day) { if (!transferWindowOpen(day)) return null; return (day <= 45 ? 45 : 243) - day; }
 export function windowLabel(day) {
   if (transferWindowOpen(day)) return day <= 45 ? 'חלון ינואר פתוח עד 14 בפברואר' : 'חלון הקיץ פתוח עד 31 באוגוסט';
   return day < 166 ? 'החלון סגור • נפתח ב-15 ביוני' : 'החלון סגור • נפתח בינואר הבא';
@@ -124,13 +129,18 @@ function buildBrackets(career, r) {
   // קבוצה מליגה שנייה לא נכנסת לגביע האלופות ולמונדיאל
   const top = (LEAGUES[career.clubs[career.club].league].level || 1) >= 0.85;
   let ucl = ranked.slice(0, 16);
-  if (top && !ucl.includes(career.club)) ucl[15] = career.club;
+  // הקבוצה שלך משחקת בגביע האלופות אם היא בין 16 החזקות, ואחרת בגביע היבשתי
+  const strongMine = ranked.indexOf(career.club) >= 0 && ranked.indexOf(career.club) < 24;
+  if (top && strongMine && !ucl.includes(career.club)) ucl[15] = career.club;
+  const firstTier = ranked.filter((n) => (LEAGUES[career.clubs[n].league].level || 1) >= 0.85);
+  const ecl = firstTier.filter((n) => !ucl.includes(n) && n !== career.club).slice(0, 16);
+  if (top && !ucl.includes(career.club)) ecl[15] = career.club;
   const perLeague = [];
   for (const lk of LEAGUE_KEYS) perLeague.push(...ranked.filter((n) => career.clubs[n].league === lk).slice(0, 3));
   let cwc = perLeague.slice(0, 15);
   if (top && !cwc.includes(career.club)) cwc.push(career.club);
   else cwc.push(ranked.find((n) => !cwc.includes(n)));
-  return { ucl: buildBracket(ucl, UCL_DAYS, COMPS.ucl.label, r), cwc: buildBracket(cwc, CWC_DAYS, COMPS.cwc.label, r) };
+  return { ucl: buildBracket(ucl, UCL_DAYS, COMPS.ucl.label, r), ecl: buildBracket(ecl, ECL_DAYS, COMPS.ecl.label, r), cwc: buildBracket(cwc, CWC_DAYS, COMPS.cwc.label, r) };
 }
 
 export function rebuildFixtures(career) {
@@ -143,8 +153,9 @@ export function rebuildFixtures(career) {
       }
     }
   }
-  for (const key of ['ucl', 'cwc']) {
+  for (const key of CUP_KEYS) {
     const b = career.brackets[key];
+    if (!b) continue;
     b.rounds.forEach((round, ri) => {
       for (const t of round) {
         if (t.h === club || t.a === club) {
@@ -403,9 +414,9 @@ export function processDay(career, d) {
     }
   }
   maybeBuildPlayoff(career);
-  for (const key of ['ucl', 'cwc']) {
+  for (const key of CUP_KEYS) {
     const b = career.brackets[key];
-    if (b.champion) continue;
+    if (!b || b.champion) continue;
     if (b.days[b.roundIdx] !== d) continue;
     for (const t of b.rounds[b.roundIdx]) {
       if (t.winner || t.h === career.club || t.a === career.club) continue;
@@ -451,7 +462,43 @@ function dailyEvents(career) {
   if (career.mode === 'player' && career.day % 9 === 0 && career.playerForm >= 74 && Math.random() < 0.35) generateOffer(career);
   if (career.day === 166) addNews(career, 'חלון ההעברות של הקיץ נפתח!');
   if (career.day === 46) addNews(career, 'חלון ההעברות של ינואר נסגר.');
+  if (career.day === 244) addNews(career, 'חלון ההעברות של הקיץ נסגר.');
+  const dl = daysToDeadline(career.day);
+  if (dl === 3) addNews(career, '⏰ עוד 3 ימים נסגר חלון ההעברות');
+  if (dl === 0) addNews(career, '⏰ היום יום הסגירה של חלון ההעברות! הקבוצות ממהרות לסגור עסקאות');
+  // העברות בין הקבוצות האחרות: בזמן החלון, והרבה יותר ביום הסגירה
+  if (dl != null) { const n = dl === 0 ? 4 + Math.floor(Math.random() * 3) : Math.random() < 0.28 ? 1 : 0; for (let i = 0; i < n; i++) aiTransfer(career, dl === 0); }
   if (career.mode === 'manager') { effectsOnDay(career); tickDecisions(career); }
+}
+
+// קבוצה אחרת קונה שחקן מקבוצה חלשה או עשירה פחות. לא נוגעים בקבוצה של המשתמש
+function aiTransfer(career, deadline = false) {
+  const names = Object.keys(career.clubs).filter((n) => n !== career.club && !career.clubs[n].custom);
+  if (names.length < 4) return null;
+  const ranked = rankClubs(career.clubs).filter((n) => names.includes(n));
+  const buyer = ranked[Math.floor(Math.pow(Math.random(), 1.6) * ranked.length)];
+  const bc = career.clubs[buyer];
+  const bStr = teamStrength(bc);
+  const sellers = ranked.filter((n) => n !== buyer && teamStrength(career.clubs[n]) < bStr + 1 && career.clubs[n].players.length > 18);
+  if (!sellers.length || bc.players.length >= 30) return null;
+  const sc = career.clubs[sellers[Math.floor(Math.random() * sellers.length)]];
+  // שחקן שמשפר את הקונה, בגיל סביר
+  const pool = sc.players.filter((p) => !p.onLoan && !p.injured && p.age <= 31 && p.ovr >= bStr - 6 && p.ovr <= bStr + 6);
+  if (!pool.length) return null;
+  const p = pool[Math.floor(Math.random() * pool.length)];
+  const fee = Math.round(playerValue(p.ovr, p.age) * (deadline ? 1.25 : 1.05) * (0.9 + Math.random() * 0.3) * 10) / 10;
+  sc.players = sc.players.filter((q) => q !== p);
+  const used = new Set(bc.players.map((q) => q.num));
+  if (used.has(p.num)) { let n = p.num || 2; while (used.has(n)) n = (n % 98) + 1; p.num = n; }
+  p.club = buyer;
+  p.stamina = 100;
+  bc.players.push(p);
+  for (const c of [bc, sc]) c.lineup = pickBestXI(c.players, c.formation || '433');
+  if (!career.transferLog) career.transferLog = [];
+  career.transferLog.unshift({ day: career.day, name: p.name, pos: p.pos, ovr: p.ovr, from: sc.name, to: buyer, fee, deadline });
+  career.transferLog = career.transferLog.slice(0, 40);
+  if (p.ovr >= 80 || deadline) addNews(career, `${deadline ? '⏰ ' : '🔁 '}${p.name} עובר מ${sc.name} ל${buyer} תמורת ${fee} מיליון אירו`);
+  return p;
 }
 
 export function generateOffer(career) {
@@ -491,7 +538,7 @@ export function recordUserResult(career, fx, myGoals, oppGoals, extra = {}) {
     if (m) { m.hs = hs; m.as = as; }
     applyLeague(career, career.league, h, a, hs, as);
     career.matchday++;
-  } else if (fx.comp === 'ucl' || fx.comp === 'cwc') {
+  } else if (CUP_KEYS.includes(fx.comp)) {
     const b = career.brackets[fx.comp];
     const t = b.rounds[fx.round].find((x) => x.h === h && x.a === a);
     if (hs === as && !pens) {
@@ -652,7 +699,7 @@ export function checkObjectives(career) {
 }
 
 export function seasonFinished(career) {
-  return career.fixtures.every((f) => f.played) && career.brackets.ucl.champion && career.brackets.cwc.champion;
+  return career.fixtures.every((f) => f.played) && CUP_KEYS.every((k) => !career.brackets[k] || career.brackets[k].champion);
 }
 
 export function finishRemaining(career) {
@@ -831,7 +878,7 @@ function ensureCupEntry(career) {
   // מועדון חדש שלא בגביע: המשתמש ממשיך רק במשחקים שעוד מחכים לו
   for (const key of ['ucl', 'cwc']) {
     const b = career.brackets[key];
-    if (b.champion || b.roundIdx > 0) continue;
+    if (!b || b.champion || b.roundIdx > 0) continue;
     const r16 = b.rounds[0];
     if (r16.some((t) => t.h === career.club || t.a === career.club)) continue;
     const t = r16.find((x) => !x.winner);
@@ -1094,7 +1141,24 @@ export function setTactics(career, t) {
 
 // עדכון קריירה שנשמרה בגרסה קודמת: הליגה הלאומית, ניהול המועדון וההחלטות
 export function migrateCareer(career) {
-  const changed = migrateWorld(career, simScore, applyLeague, SAT0);
+  let changed = migrateWorld(career, simScore, applyLeague, SAT0);
+  // קריירה ישנה בלי הגביע היבשתי: מוסיפים אותו, ומשלימים סיבובים שהתאריך שלהם כבר עבר
+  if (career.brackets && !career.brackets.ecl) {
+    const inCups = new Set(['ucl', 'cwc'].flatMap((k) => (career.brackets[k] ? career.brackets[k].rounds[0].flatMap((t) => [t.h, t.a]) : [])));
+    const ranked = rankClubs(career.clubs).filter((n) => (LEAGUES[career.clubs[n].league].level || 1) >= 0.85);
+    const late = career.day > ECL_DAYS[0];
+    const names = ranked.filter((n) => !inCups.has(n) && (late ? n !== career.club : true)).slice(0, 16);
+    if (names.length === 16) {
+      career.brackets.ecl = buildBracket(names, ECL_DAYS, COMPS.ecl.label, Math.random);
+      const b = career.brackets.ecl;
+      while (!b.champion && b.days[b.roundIdx] < career.day) {
+        for (const t of b.rounds[b.roundIdx]) if (!t.winner) { const sc = simScore(career, t.h, t.a, Math.random, true); resolveTie(t, sc.hs, sc.as, sc.pens); }
+        advanceBracket(career, 'ecl');
+      }
+      rebuildFixtures(career);
+      changed = true;
+    }
+  }
   if (career.mode === 'manager') clearInjuredFromLineup(career.clubs[career.club]);
   return changed;
 }

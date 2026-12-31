@@ -71,7 +71,7 @@ const MODES = [
   { id: 'create', title: 'מועדון חדש', sub: 'סמל, תלבושות ואצטדיון, ומתחילים מהליגה הלאומית', tag: 'CREATE CLUB', cls: 'm-teal' },
   { id: 'tournament', title: 'גביע ניתאי', sub: 'נוקאאוט של 8 קבוצות עד הגמר', tag: 'CUP', cls: 'm-purple' },
   { id: 'training', title: 'מגרש אימונים', sub: 'לומדים את המקשים ומתאמנים', tag: 'TRAINING', cls: 'm-orange' },
-  { id: 'clubs', title: 'משחק עם חבר', sub: 'שני שחקנים על אותו מכשיר', tag: 'CO-OP', cls: 'm-teal', soon: true },
+  { id: 'clubs', title: 'משחק עם חבר', sub: 'שני שחקנים על אותו מכשיר', tag: '1 נגד 1', cls: 'm-teal' },
   { id: 'online', title: 'אונליין', sub: 'משחק נגד שחקנים אחרים ברשת', tag: 'ONLINE', cls: 'm-slate', soon: true },
 ];
 

@@ -118,7 +118,7 @@ function viewMatch(v) {
     const kits = C.resolveKits(career, fx);
     const benched = career.mode === 'player' && career.playerBenched;
     next = `<div class="next-match">
-      <div class="row"><span class="chip ${fx.comp === 'ucl' ? 'b' : fx.comp === 'cwc' ? 'y' : 'g'}">${escapeHtml(fx.compLabel)}</span><span class="sp"></span><span class="countdown">${isToday ? '⏱ המשחק היום!' : `⏳ בעוד <bdi class="num">${days}</bdi> ימים • ${escapeHtml(C.dayLabel(fx.day))}`}</span></div>
+      <div class="row"><span class="chip ${fx.comp === 'ucl' ? 'b' : fx.comp === 'cwc' ? 'y' : fx.comp === 'ecl' ? 'o' : 'g'}">${escapeHtml(fx.compLabel)}</span><span class="sp"></span><span class="countdown">${isToday ? '⏱ המשחק היום!' : `⏳ בעוד <bdi class="num">${days}</bdi> ימים • ${escapeHtml(C.dayLabel(fx.day))}`}</span></div>
       <div class="vs">
         <div class="team">${crestImg(home, 76)}<b>${escapeHtml(home.name)}</b><span class="muted" style="font-size:12px">דירוג <bdi class="num">${teamStrength(home).toFixed(0)}</bdi></span></div>
         <div class="mid"><div class="vsx">VS</div><span class="muted" style="font-size:12px">${fx.home ? 'משחק בית' : 'משחק חוץ'}</span><span class="venue">🏟️ ${escapeHtml(venueOf(home).stadium)}<br><bdi class="num">${venueOf(home).capacity.toLocaleString('he-IL')}</bdi> מקומות</span></div>
@@ -524,7 +524,7 @@ function viewLineup(v) {
 
 // ===================== טבלאות =====================
 function viewLeague(v) {
-  const views = [...LEAGUE_KEYS.map((k) => [k, LEAGUES[k].short]), ['ucl', 'גביע האלופות'], ['cwc', 'מונדיאל המועדונים']];
+  const views = [...LEAGUE_KEYS.map((k) => [k, LEAGUES[k].short]), ['ucl', 'גביע האלופות'], ...(career.brackets.ecl ? [['ecl', 'הגביע היבשתי']] : []), ['cwc', 'מונדיאל המועדונים']];
   if (!views.some((x) => x[0] === leagueView)) leagueView = career.league;
   let body = '';
   if (LEAGUES[leagueView]) {
@@ -539,7 +539,7 @@ function viewLeague(v) {
       <div class="bracket">${b.rounds.map((round, ri) => `<div class="b-col"><h4>${C.ROUND_HE[ri]} • ${escapeHtml(C.dayLabel(b.days[ri]))}</h4>${(round.length ? round : Array.from({ length: 8 >> ri }, () => null)).map((t) => tieHtml(t)).join('')}</div>`).join('')}</div>`;
   }
   const canNew = !C.nextFixture(career);
-  v.innerHTML = `<div class="card"><div class="subtabs">${views.map(([k, l]) => `<button class="btn btn-sm ${leagueView === k ? (k === 'ucl' ? 'btn-blue' : k === 'cwc' ? 'btn-gold' : 'btn-primary') : 'btn-ghost'}" data-lv="${k}">${escapeHtml(l)}</button>`).join('')}<span class="sp"></span><button class="btn btn-gold btn-sm" id="btn-ns" ${canNew ? '' : 'disabled'} title="${canNew ? '' : 'זמין כשכל המשחקים שלך בעונה שוחקו'}">🌟 עונה חדשה</button></div>
+  v.innerHTML = `<div class="card"><div class="subtabs">${views.map(([k, l]) => `<button class="btn btn-sm ${leagueView === k ? (k === 'ucl' ? 'btn-blue' : k === 'cwc' ? 'btn-gold' : k === 'ecl' ? 'btn-orange' : 'btn-primary') : 'btn-ghost'}" data-lv="${k}">${escapeHtml(l)}</button>`).join('')}<span class="sp"></span><button class="btn btn-gold btn-sm" id="btn-ns" ${canNew ? '' : 'disabled'} title="${canNew ? '' : 'זמין כשכל המשחקים שלך בעונה שוחקו'}">🌟 עונה חדשה</button></div>
     <h3>${LEAGUES[leagueView] ? escapeHtml(LEAGUES[leagueView].name) : escapeHtml(career.brackets[leagueView].label)}</h3>${body}</div>`;
   $$('[data-lv]', v).forEach((b) => b.addEventListener('click', () => { leagueView = b.dataset.lv; career.tableView = leagueView; sfx('click'); renderView(); }));
   const ns = $('#btn-ns', v); if (ns) ns.addEventListener('click', doNewSeason);
@@ -601,7 +601,7 @@ function viewCalendar(v) {
   }
   v.innerHTML = `<div class="card"><div class="cal-head"><button class="btn btn-ghost btn-sm" id="cal-prev" ${m === 0 ? 'disabled' : ''}>→ חודש קודם</button><h3>${C.MONTHS_HE[m]} <bdi class="num">${C.YEAR}</bdi></h3><button class="btn btn-ghost btn-sm" id="cal-next" ${m === 11 ? 'disabled' : ''}>חודש הבא ←</button><span class="sp"></span><button class="btn btn-ghost btn-sm" id="cal-day">+יום</button><button class="btn btn-blue btn-sm" id="cal-jump">⏭ קפוץ למשחק הבא</button></div>
     <div class="cal">${C.DAYS_HE.map((d) => `<div class="dn">${d}</div>`).join('')}${cells.join('')}</div>
-    <div class="legend"><span><i style="background:#22c55e"></i>היום</span><span><i style="background:#2563eb"></i>ליגה</span><span><i style="background:#38bdf8;box-shadow:0 0 8px #38bdf8"></i>גביע האלופות</span><span><i style="background:#facc15"></i>מונדיאל המועדונים</span><span>📍 ${escapeHtml(C.windowLabel(career.day))}</span></div></div>`;
+    <div class="legend"><span><i style="background:#22c55e"></i>היום</span><span><i style="background:#2563eb"></i>ליגה</span><span><i style="background:#38bdf8;box-shadow:0 0 8px #38bdf8"></i>גביע האלופות</span><span><i style="background:#fb923c"></i>הגביע היבשתי</span><span><i style="background:#facc15"></i>מונדיאל המועדונים</span><span>📍 ${escapeHtml(C.windowLabel(career.day))}</span></div></div>`;
   v.insertAdjacentHTML('beforeend', roundsHtml());
   const rp = $('#rd-prev', v), rn = $('#rd-next', v);
   if (rp) rp.addEventListener('click', () => { roundView = Math.max(0, roundView - 1); renderView(); });
@@ -642,11 +642,13 @@ function viewMarket(v) {
     return '';
   };
   v.innerHTML = `<div class="grid">
+    ${(() => { const dl = C.daysToDeadline(career.day); return dl != null && dl <= 3 ? `<div class="banner deadline">⏰ ${dl === 0 ? 'היום יום הסגירה של החלון! אחרי היום אי אפשר לקנות או למכור עד החלון הבא' : `החלון נסגר בעוד <bdi class="num">${dl}</bdi> ימים`}</div>` : ''; })()}
     <div class="banner ${open ? 'ok' : 'warn'}">${open ? '🟢' : '🔒'} ${escapeHtml(C.windowLabel(career.day))}. ${open ? '' : 'שחקנים חופשיים אפשר להחתים בכל זמן.'}<span class="sp"></span><span>תקציב: <b><bdi class="num">${money(career.budgetM)}</bdi></b> • סגל: <b><bdi class="num">${club.players.length}</bdi></b> שחקנים</span></div>
     <div class="card"><div class="subtabs">${[['market', '🌍 שוק עולמי'], ['squad', '📤 מכירת שחקנים'], ['free', '🆓 שחקנים חופשיים'], ['loans', '🔁 השאלות']].map(([k, l]) => `<button class="btn btn-sm ${sub === k ? 'btn-primary' : 'btn-ghost'}" data-sub="${k}">${l}</button>`).join('')}</div>
     <div class="filters"><input type="text" id="mk-q" placeholder="חיפוש חופשי לפי שם או מועדון" value="${escapeHtml(marketState.q)}"><select id="mk-pos"><option value="">כל העמדות</option>${POSITIONS.map((p) => `<option value="${p}" ${marketState.pos === p ? 'selected' : ''}>${POS_HE[p]} (${p})</option>`).join('')}</select><span class="muted" style="align-self:center;font-size:13px"><bdi class="num">${total}</bdi> תוצאות</span></div>
     ${sub === 'squad' ? '<p class="muted" style="margin-top:0;font-size:13px">חייבים להשאיר לפחות 11 שחקנים בסגל.</p>' : ''}
-    <div class="plist">${list.length ? list.map((x) => prow(x.p, btn(x), x.cn)).join('') : '<p class="muted">לא נמצאו שחקנים.</p>'}</div></div></div>`;
+    <div class="plist">${list.length ? list.map((x) => prow(x.p, btn(x), x.cn)).join('') : '<p class="muted">לא נמצאו שחקנים.</p>'}</div></div>
+    ${(career.transferLog || []).length ? `<div class="card"><h3>🔁 העברות אחרונות בעולם</h3><div class="tlog">${career.transferLog.slice(0, 12).map((t) => `<div class="tl-row ${t.deadline ? 'dl' : ''}"><span class="muted num">${escapeHtml(C.dayLabel(t.day))}</span><b>${escapeHtml(t.name)}</b><span class="chip">${escapeHtml(t.pos)} <bdi class="num">${t.ovr}</bdi></span><span>${escapeHtml(t.from)} ← ${escapeHtml(t.to)}</span><bdi class="num">${money(t.fee)}</bdi></div>`).join('')}</div></div>` : ''}</div>`;
   $$('[data-sub]', v).forEach((b) => b.addEventListener('click', () => { marketState.sub = b.dataset.sub; renderView(); }));
   const qi = $('#mk-q', v);
   qi.addEventListener('input', () => { marketState.q = qi.value; const pos = qi.selectionStart; renderView(); const n = $('#mk-q'); n.focus(); n.setSelectionRange(pos, pos); });
