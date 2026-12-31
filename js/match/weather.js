@@ -30,7 +30,7 @@ export function pitchFor(weather) {
   return null;
 }
 
-export function applyConditions(scene, renderer, { weather = 'clear', time = 'evening', low = false } = {}) {
+export function applyConditions(scene, renderer, { weather = 'clear', time = 'evening', low = false, neon = false } = {}) {
   let hemi = null, sun = null;
   scene.traverse((o) => { if (o.isHemisphereLight && !hemi) hemi = o; if (o.isDirectionalLight && o.castShadow && !sun) sun = o; });
   const set = (bg, fog, hemiI, sunI, sunC, exp) => {
@@ -49,13 +49,26 @@ export function applyConditions(scene, renderer, { weather = 'clear', time = 'ev
   // זרקורים בלילה: ארבעה עמודי תאורה זוהרים בפינות
   if (time !== 'day') {
     const glow = new THREE.MeshBasicMaterial({ color: '#f8fbff', toneMapped: false });
+    const neonCols = ['#f0abfc', '#67e8f9', '#a78bfa', '#f472b6'];
+    let ni = 0;
+    if (neon) { scene.background = new THREE.Color('#0a0418'); if (scene.fog) scene.fog.color = new THREE.Color('#12082a'); }
     const pole = new THREE.MeshStandardMaterial({ color: '#3b4656', roughness: 0.6 });
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       const g = new THREE.Group();
       const p = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1, 46, 8), pole); p.position.y = 23; g.add(p);
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(9, 5, 0.6), glow); panel.position.y = 47; panel.lookAt(-sx * 30, 0, -sz * 30); g.add(panel);
+      const panel = new THREE.Mesh(new THREE.BoxGeometry(9, 5, 0.6), neon ? new THREE.MeshBasicMaterial({ color: neonCols[ni++ % 4], toneMapped: false }) : glow); panel.position.y = 47; panel.lookAt(-sx * 30, 0, -sz * 30); g.add(panel);
       g.position.set(sx * 92, 0, sz * 70);
       scene.add(g); parts.push(g);
+    }
+  }
+  if (neon) {
+    for (const [z, col] of [[-46, '#22d3ee'], [46, '#e879f9']]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(140, 0.4, 0.4), new THREE.MeshBasicMaterial({ color: col, toneMapped: false }));
+      strip.position.set(0, 1.6, z); scene.add(strip); parts.push(strip);
+    }
+    for (const [x, col] of [[-70, '#a78bfa'], [70, '#f472b6']]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 94), new THREE.MeshBasicMaterial({ color: col, toneMapped: false }));
+      strip.position.set(x, 1.6, 0); scene.add(strip); parts.push(strip);
     }
   }
   // גשם (קווים קצרים) ושלג (פתיתים עגולים): חלקיקים שזזים עם המצלמה

@@ -1,0 +1,32 @@
+// jsdom: the store modal opens from home, a guest buys a kit and a celebration with coins
+const { JSDOM, VirtualConsole } = require('/home/user/tools/node_modules/jsdom');
+const fs = require('fs');
+const errors = []; const vc = new VirtualConsole(); vc.on('error', (e) => errors.push(String(e))); vc.on('jsdomError', (e) => errors.push(String(e.stack || e)));
+const html = fs.readFileSync('/mnt/project-files/fc-game/index.html', 'utf8').replace(/<script type="module"[^>]*><\/script>/, '').replace(/<script type="importmap">.*?<\/script>/, '');
+const dom = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://example.test/', virtualConsole: vc });
+const w = dom.window; w.localStorage.setItem('mishak_nitai_profile_v1', JSON.stringify({ coins: 2000 }));
+w.HTMLCanvasElement.prototype.getContext = () => null; w.speechSynthesis = { speak() {}, cancel() {}, getVoices: () => [] }; w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+w.fetch = () => Promise.reject(new Error('offline'));
+w.eval(fs.readFileSync('/tmp/full-bundle.js', 'utf8'));
+const d = w.document, $ = (s) => d.querySelector(s); const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const click = (el) => el && el.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
+(async () => {
+  await wait(300);
+  const g = $('[data-act=skipAuth]') || $('#auth-guest') || [...d.querySelectorAll('button')].find((b) => /אורח/.test(b.textContent)); if (g) click(g); await wait(200);
+  ok(!!$('[data-act=store]'), 'store tile on home');
+  click($('[data-act=store]')); await wait(100);
+  ok(!!$('.store-modal .st-grid'), 'store opens with items ' + d.querySelectorAll('.st-item').length);
+  const bal0 = $('.st-bal').textContent.replace(/\D/g, '');
+  click($('[data-buy=kit_ice]')); await wait(100);
+  const bal1 = $('.st-bal').textContent.replace(/\D/g, '');
+  ok(+bal0 - +bal1 === 700, 'bought kit for 700: ' + bal0 + ' -> ' + bal1);
+  click($('[data-scat=cel]')); await wait(50); click($('[data-buy=cel_flex]')); await wait(100);
+  ok(/שלך/.test($('[data-buy=cel_flex]').textContent), 'celebration owned');
+  click($('[data-scat=legend]')); await wait(50); click($('[data-buy=legend_st]')); await wait(100);
+  ok(!/שלך/.test($('[data-buy=legend_st]').textContent), 'not enough coins for legend');
+  const prof = JSON.parse(w.localStorage.getItem([...Array(w.localStorage.length).keys()].map((i) => w.localStorage.key(i)).find((k) => /profile/.test(k))));
+  ok(prof.store && prof.store.owned.kit_ice && prof.store.owned.cel_flex, 'saved in profile');
+  console.log('ERRORS:', errors.length + fails, errors.slice(0, 3));
+  process.exit(0);
+})();

@@ -1,0 +1,3 @@
+-- Applied on 2026-12-31 as migration nitai_store: in-game coin store (no real money).
+-- accounts.inventory holds owned item ids; prices live in nitai_store_prices() on the server.
+-- Functions: nitai_store(p) returns coins and inventory; nitai_store_buy(p) buys one item.

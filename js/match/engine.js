@@ -10,6 +10,8 @@ const CAMS = { far: [31, 42, 0.12, 0.55], broadcast: [20, 50, 0.35, 0.7], close:
 const VIS_R = 0.3;
 import { Sim, clockLabel } from './sim.js';
 import { applyConditions, pickConditions, pitchFor, WEATHER, TIMES } from './weather.js';
+import { glovesColor } from '../player-pro.js';
+import * as Store from '../store.js';
 import { lineupPlayers, venueOf, STYLES } from '../data.js';
 import { escapeHtml, colorDist } from '../util.js';
 import { crestImg } from '../art.js';
@@ -65,6 +67,10 @@ class Game {
     const myClub = career.clubs[career.club];
     const opp = career.clubs[this.fixture.opponent];
     this.myClub = myClub; this.opp = opp; this.venue = venueOf(this.fixture.home ? myClub : opp);
+    this.celebs = [...CELEBS, ...Store.ownedCelebs().map(([id, name], i) => [id, name, String(CELEBS.length + 1 + i)])];
+    this.stadiumStyle = this.fixture.home || career.quick ? Store.stadiumStyle() : 'stadium_club';
+    if (this.stadiumStyle === 'stadium_mega') this.venue = { ...this.venue, capacity: 95000, stadium: 'הארנה הענקית' };
+    if (this.stadiumStyle === 'stadium_neon') this.venue = { ...this.venue, stadium: 'ארנת הניאון' };
     const copy = (p) => ({ ...p, stats: p.stats.slice(), styles: (p.styles || []).slice() });
     const myXI = lineupPlayers(myClub).map(copy);
     this.bench = myClub.players.filter((p) => !myClub.lineup.includes(p.id)).map(copy);
@@ -89,13 +95,14 @@ class Game {
     this.sim = new Sim({
       twoPlayer: this.two,
       teams: [{ players: myXI, name: myClub.name, formation: myClub.formation || '433' }, { players: oppXI, name: opp.name, formation: opp.formation || '433' }],
-      diff: this.difficulty, mode: career.mode, userIdx, matchSeconds: ({ quick: 90, normal: 240, long: 480 })[this.settings.matchLen] || 90,
+      diff: this.difficulty, mode: career.mode, userIdx, matchSeconds: ({ quick: 90, m3: 180, normal: 240, m5: 300, long: 480, m10: 600 })[this.fixture.matchLen || this.settings.matchLen] || 90,
       onEvent: (t, d) => this.onEvent(t, d),
     });
     if (myClub.tactics) Object.assign(this.sim.tactics, myClub.tactics);
     // מזג אוויר ושעה: מהבחירה במשחק מהיר, או לפי התאריך בקריירה
     const auto = pickConditions(this.fixture, myClub.league);
     this.cond = { weather: this.fixture.weather && this.fixture.weather !== 'auto' ? this.fixture.weather : auto.weather, time: this.fixture.time && this.fixture.time !== 'auto' ? this.fixture.time : auto.time };
+    if (this.stadiumStyle === 'stadium_neon') { this.cond.time = 'night'; this.cond.neon = true; }
     this.sim.pitch = pitchFor(this.cond.weather);
     this.buildDom();
     try { this.buildScene(); } catch (e) { this.fail(e); return; }
@@ -233,7 +240,7 @@ class Game {
       shirt: p.isGK ? gkColor : kit.shirt, shorts: p.isGK ? '#0f172a' : kit.shorts, socks: p.isGK ? gkColor : kit.socks || kit.shirt,
       skin: isUser ? look.skin : p.data.skin, hair: isUser ? look.hair : p.data.hair, hairColor: p.data.hairColor || '#1c1917',
       boots: isUser ? look.boots : ['#111827', '#f8fafc', '#dc2626', '#facc15', '#0ea5e9', '#a3e635', '#f97316'][p.id % 7], number: p.data.num || p.slot + 1, name: p.data.name || '',
-      pos: p.data.pos, ringColor: this.ringColor || '#22c55e', lowDetail: this.low, beard: isUser ? null : beardFor(p.data.name), gloves: p.isGK ? '#e2e8f0' : null,
+      pos: p.data.pos, ringColor: this.ringColor || '#22c55e', lowDetail: this.low, beard: isUser ? null : beardFor(p.data.name), gloves: p.isGK ? '#e2e8f0' : isUser ? glovesColor(this.career, this.myClub) : null,
     });
     this.scene.add(m.group);
     return m;
@@ -484,8 +491,8 @@ class Game {
       if (c === 'KeyH' || (c === 'Slash' && !this.two) || c === 'F1') { this.toggleKeyHelp(); return; }
       if (c === 'Escape' || c === 'KeyP') { if (this.keyHelpEl) { this.toggleKeyHelp(); return; } if (this.phase === 'replay') this.skipReplay(); else this.togglePause(); return; }
       if (this.phase === 'replay') { this.skipReplay(); return; }
-      if (this.phase === 'halftime' && this.statsEl && (c === 'Space' || c === 'Enter')) { this.breakGo = true; return; }
-      if (this.celebWindow && /^Digit[1-5]$/.test(c)) { this.chooseCeleb(+c.slice(5) - 1); return; }
+      if (this.phase === 'halftime' && this.statsEl && !this.breakHold && (c === 'Space' || c === 'Enter')) { this.breakGo = true; return; }
+      if (this.celebWindow && /^Digit[1-9]$/.test(c) && +c.slice(5) <= this.celebs.length) { this.chooseCeleb(+c.slice(5) - 1); return; }
       if (c === 'KeyV') { this.cycleCamera(); return; }
       if (c === 'KeyT' && this.career.mode === 'manager') { this.openTactics(); return; }
       if (c === 'KeyM') { this.commentaryOn = !this.commentaryOn; if (!this.commentaryOn) { try { speechSynthesis.cancel(); } catch (er) { /* ignore */ } } this.flash(this.commentaryOn ? '🎙️ השדרן חזר' : '🔇 השדרן הושתק'); return; }
@@ -843,6 +850,8 @@ class Game {
     if (this.phaseT > 3.2) {
       this.phase = 'live'; this.phaseT = 0; sfx('whistle'); this.comment(line('kickoff'));
       if (this.sim.pitch) this.flash(`${this.cond.weather === 'snow' ? '❄️' : '🌧️'} ${this.sim.pitch.label}`);
+      const pro = this.career.mode === 'player' && this.career.pro;
+      if (pro && pro.match && pro.match.length && !this.trial) setTimeout(() => { if (!this.destroyed) this.notify('pen', 'המשימות שלך במשחק', pro.match.map((m) => m.label).join(' • ')); }, this.sim.pitch ? 2400 : 300);
     }
   }
 
@@ -860,8 +869,8 @@ class Game {
     crowdLevel(this.excite);
     this.updateParallel();
     // שירה ומחיאות כפיים של הקהל מדי פעם
-    this.chantT = (this.chantT ?? 14) - dt;
-    if (this.chantT <= 0) { const hc = this.fixture.home ? this.myClub : this.opp; const pref = hc && hc.chant; const k = pref && Math.random() < 0.6 ? pref : Math.random() < 0.6 ? 'clap' : 'song'; chant(k); if (k === 'song' && this.stadium.raiseScarves) this.stadium.raiseScarves(5); this.chantT = 22 + Math.random() * 16; }
+    this.chantT = (this.chantT ?? 6) - dt;
+    if (this.chantT <= 0) { const hc = this.fixture.home ? this.myClub : this.opp; const pref = hc && hc.chant; const k = pref && Math.random() < 0.6 ? pref : Math.random() < 0.6 ? 'clap' : 'song'; chant(k); if (k === 'song' && this.stadium.raiseScarves) this.stadium.raiseScarves(5); this.chantT = 13 + Math.random() * 10; }
     if (sim.state === 'end' && this.phase === 'live') this.startEnd();
   }
 
@@ -987,7 +996,7 @@ class Game {
     this.stadium.rippleNet(gi.side, gi.z, gi.y);
     if ((gi.team === 0) === !!this.fixture.home && this.stadium.raiseScarves) this.stadium.raiseScarves(7);
     // מוזיקת שער באצטדיון: לשער של קבוצת הבית, ולכל שער שלך
-    if (((gi.team === 0) === !!this.fixture.home || gi.team === 0) && !gi.own) setTimeout(() => { if (!this.destroyed) goalSong(true); }, 900);
+    if (((gi.team === 0) === !!this.fixture.home || gi.team === 0) && !gi.own) setTimeout(() => { if (!this.destroyed) goalSong(true, gi.team === 0 ? Store.songMelody() : null); }, 900);
     const mine = gi.team === 0;
     if (gi.varCheck) setTimeout(() => { if (!this.destroyed) this.flash(`📺 VAR בדק נבדל: אין נבדל, השער עומד (הפרש ${Math.abs(gi.varCheck.margin).toFixed(2)} מ')`); }, 2600);
     if (mine) {
@@ -1012,7 +1021,7 @@ class Game {
     this.celebChoice = null;
     const bar = document.createElement('div');
     bar.className = 'celebrate-bar';
-    bar.innerHTML = CELEBS.map(([, label, key], i) => `<button class="btn btn-gold btn-sm" data-cel="${i}">${this.mobile ? '' : `<bdi class="num">${key}</bdi> `}${label}</button>`).join('');
+    bar.innerHTML = this.celebs.map(([, label, key], i) => `<button class="btn btn-gold btn-sm" data-cel="${i}">${this.mobile ? '' : `<bdi class="num">${key}</bdi> `}${label}</button>`).join('');
     bar.querySelectorAll('[data-cel]').forEach((b) => b.addEventListener('click', () => this.chooseCeleb(+b.dataset.cel)));
     this.el.slot.appendChild(bar);
     this.celebBar = bar;
@@ -1029,7 +1038,7 @@ class Game {
     const gi = this.goalInfo;
     if (!gi || !gi.scorer) return;
     const m = this.models[gi.scorer.id];
-    const c = CELEBS[this.celebChoice ?? 0][0];
+    const c = (this.celebs[this.celebChoice ?? 0] || CELEBS[0])[0];
     m.emote = null;
     m.play(c, 2.6);
     gi.scorer.celebrate = { tx: gi.scorer.x, tz: gi.scorer.z, phase: 'pose' };
@@ -1194,9 +1203,10 @@ class Game {
       <div class="tv-head"><span>${half ? 'מחצית' : 'סיום'}</span><b><bdi>${escapeHtml(Ln)}</bdi> <bdi class="num">${home ? my : op} - ${home ? op : my}</bdi> <bdi>${escapeHtml(Rn)}</bdi></b></div>
       ${bar('החזקת כדור', L.possession, R.possession, true)}${bar('בעיטות', L.shots, R.shots)}${bar('בעיטות למסגרת', L.onTarget, R.onTarget)}${bar('מסירות', L.passes, R.passes)}${bar('דיוק מסירות', L.passAcc, R.passAcc, true)}${bar('תיקולים', L.tackles, R.tackles)}${bar('הצלות', L.saves, R.saves)}
       ${par.length ? `<div class="tv-par"><h4>📺 במגרשים האחרים</h4>${par.map((m) => `<div><bdi>${escapeHtml(m.h)}</bdi> <b class="num">${m.hs} - ${m.as}</b> <bdi>${escapeHtml(m.a)}</bdi></div>`).join('')}</div>` : ''}
-      ${half ? '<button class="btn btn-primary" data-go>▶ למחצית השנייה</button>' : ''}
+      ${half ? `<div class="row" style="justify-content:center;gap:8px">${this.career.mode === 'manager' ? '<button class="btn btn-blue" data-subs>🔄 חילופים ומצב כושר</button>' : ''}<button class="btn btn-primary" data-go>▶ למחצית השנייה</button></div>` : ''}
     </div>`;
     const go = d.querySelector('[data-go]'); if (go) go.onclick = () => { this.breakGo = true; };
+    const sb = d.querySelector('[data-subs]'); if (sb) sb.onclick = () => { this.breakHold = true; d.style.display = 'none'; if (!this.tacticsEl) this.openTactics(); };
     this.el.slot.appendChild(d);
     this.statsEl = d;
   }
@@ -1252,8 +1262,8 @@ class Game {
     this.syncModels(dt);
     this.broadcastCam(dt);
     if (this.statsDue && this.phaseT > 1.4) { this.statsDue = false; this.clearBanner(); this.showStatsPanel(true); }
-    const wait = this.statsEl || this.statsDue ? 11 : 2.6;
-    if (this.phaseT > wait || this.breakGo) { this.breakGo = false; if (this.statsEl) { this.statsEl.remove(); this.statsEl = null; } this.clearBanner(); this.sim.kickoff(1); this.phase = 'live'; this.phaseT = 0; sfx('whistle'); this.comment(line('second')); }
+    const wait = this.breakHold || this.tacticsEl ? Infinity : this.statsEl || this.statsDue ? (this.career.mode === 'manager' ? 18 : 11) : 2.6;
+    if (this.phaseT > wait || this.breakGo) { this.breakGo = false; this.breakHold = false; if (this.tacticsEl) { this.tacticsEl.remove(); this.tacticsEl = null; } if (this.statsEl) { this.statsEl.remove(); this.statsEl = null; } this.clearBanner(); this.sim.kickoff(1); this.phase = 'live'; this.phaseT = 0; sfx('whistle'); this.comment(line('second')); }
   }
 
   startEnd() {
@@ -1397,7 +1407,8 @@ class Game {
     let selSlot = null;
     const render = () => {
       const mine = sim.players.filter((p) => p.team === 0);
-      div.innerHTML = `<div class="row"><h4>🔄 חילופים וטקטיקה</h4><span class="sp"></span><button class="hud-btn" data-x style="width:34px;height:34px">✕</button></div>
+      div.innerHTML = `<div class="row"><h4>🔄 חילופים וטקטיקה${this.phase === 'halftime' ? ' • מחצית' : ''}</h4><span class="sp"></span><button class="hud-btn" data-x style="width:34px;height:34px">✕</button></div>
+        ${this.phase === 'halftime' ? '<button class="btn btn-primary btn-sm" data-h2 style="width:100%">▶ למחצית השנייה</button>' : ''}
         <div><b style="font-size:12.5px">סגנון משחק</b><div class="opt-row" style="margin-top:4px;flex-wrap:wrap">${Object.entries(STYLES).map(([k, s]) => `<button class="opt ${(sim.tactics.style || 'balanced') === k ? 'on' : ''}" data-st="${k}">${escapeHtml(s.name)}</button>`).join('')}</div></div>
         <div><b style="font-size:12.5px">לחץ הגנתי</b><div class="opt-row" style="margin-top:4px">${[[0.7, 'נמוך'], [1, 'רגיל'], [1.3, 'גבוה']].map(([v, l]) => `<button class="opt ${sim.tactics.pressure === v ? 'on' : ''}" data-pr="${v}">${l}</button>`).join('')}</div></div>
         <div><b style="font-size:12.5px">קו הגנה</b><div class="opt-row" style="margin-top:4px">${[[-1, 'נמוך'], [0, 'רגיל'], [1, 'גבוה']].map(([v, l]) => `<button class="opt ${sim.tactics.line === v ? 'on' : ''}" data-ln="${v}">${l}</button>`).join('')}</div></div>
@@ -1405,7 +1416,8 @@ class Game {
         <div class="grid" style="gap:4px">${mine.map((p) => `<div class="sub-row ${selSlot === p.slot ? 'sel' : ''} ${p.hurt ? 'hurt' : ''}" data-slot="${p.slot}"><span>${p.hurt ? '🩹 ' : ''}<bdi class="num">${p.data.num}</bdi> ${escapeHtml(p.data.name)} <span class="muted">${p.data.pos}</span></span><div class="meter ${p.stamina < 45 ? 'low' : p.stamina < 70 ? 'mid' : ''}"><i style="width:${Math.round(p.stamina)}%"></i></div><bdi class="num sub-st">${Math.round(p.stamina)}%</bdi></div>`).join('')}</div>
         <div><b style="font-size:12.5px">ספסל</b></div>
         <div class="grid" style="gap:4px">${this.bench.map((b, i) => `<button class="btn btn-ghost btn-sm" data-bench="${i}" ${selSlot == null || sim.subsUsed >= 5 || b._subbedOff ? 'disabled' : ''} style="justify-content:space-between"><span>${escapeHtml(b.name)}${b._subbedOff ? ' <span class="muted">(יצא)</span>' : ''}</span><bdi class="num">${b.pos} ${b.ovr}</bdi></button>`).join('') || '<span class="muted">אין מחליפים</span>'}</div>`;
-      div.querySelector('[data-x]').onclick = () => this.openTactics();
+      div.querySelector('[data-x]').onclick = () => { this.openTactics(); if (this.phase === 'halftime') { this.breakHold = false; this.phaseT = 0; if (this.statsEl) this.statsEl.style.display = ''; } };
+      const h2 = div.querySelector('[data-h2]'); if (h2) h2.onclick = () => { this.breakGo = true; };
       div.querySelectorAll('[data-st]').forEach((b) => (b.onclick = () => { const s = STYLES[b.dataset.st]; Object.assign(sim.tactics, { style: b.dataset.st, pressure: s.pressure, line: s.line }); this.myClub.tactics = { ...sim.tactics }; render(); }));
       div.querySelectorAll('[data-pr]').forEach((b) => (b.onclick = () => { sim.tactics.pressure = +b.dataset.pr; this.myClub.tactics = { ...sim.tactics }; render(); }));
       div.querySelectorAll('[data-ln]').forEach((b) => (b.onclick = () => { sim.tactics.line = +b.dataset.ln; this.myClub.tactics = { ...sim.tactics }; render(); }));

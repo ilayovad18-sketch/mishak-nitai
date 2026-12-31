@@ -3,6 +3,7 @@ import { LEAGUES, LEAGUE_KEYS, buildWorld, makeFreeAgents, makeScoutPool, teamSt
 import { mulberry32, rint, clamp, pick, shuffle, colorDist, uid, money } from './util.js';
 import { ensureMgmt, lvl, gateIncome, afterMatchInjuries, applyPromotion, migrateWorld, installCustomClub, BUDGET_PRESETS, setupCost, clearInjuredFromLineup } from './club.js';
 import { tickDecisions, effectsAfterMatch, effectsOnDay, effectsNewSeason } from './decisions.js';
+import { payAfterMatch } from './player-pro.js';
 
 export const YEAR = 2027;
 export const MONTHS_HE = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
@@ -569,6 +570,8 @@ export function recordUserResult(career, fx, myGoals, oppGoals, extra = {}) {
     if (cup && won) out.notes.push('עלייה לשלב הבא!');
   } else {
     applyPlayerForm(career, res, out, extra);
+    // כסף ומשימות לשחקן
+    for (const n of payAfterMatch(career, { played: extra.rating != null, goals: extra.goals || 0, assists: extra.assists || 0, rating: extra.rating || 0, res, conceded: oppGoals })) out.notes.push(n);
   }
   // עייפות: מי ששיחק מגיע למשחק הבא עייף יותר, ומי שנח מתאושש. כך צריך רוטציה
   const myClub = career.clubs[club];
@@ -771,6 +774,8 @@ export function newSeason(career) {
 
 // ---- מדים ומניעת התנגשות ----
 export function kitColors(club, kit) {
+  // מדים מהחנות: sp:חולצה:מכנסיים
+  if (typeof kit === 'string' && kit.startsWith('sp:')) { const [, shirt, shorts] = kit.split(':'); if (/^#[0-9a-f]{6}$/i.test(shirt) && /^#[0-9a-f]{6}$/i.test(shorts)) return { shirt, shorts }; }
   if (kit === 'third' && club.thirdColor) return { shirt: club.thirdColor, shorts: club.thirdShorts || club.homeShorts };
   return kit === 'away' ? { shirt: club.awayColor, shorts: club.awayShorts } : { shirt: club.homeColor, shorts: club.homeShorts };
 }

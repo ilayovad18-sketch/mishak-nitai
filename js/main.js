@@ -1,4 +1,5 @@
 // נקודת הכניסה: מסך בית, סטודיו יצירה, טעינת קריירות, הגדרות והפעלת משחק.
+import * as Store from './store.js';
 import { escapeHtml, money, $, $$ } from './util.js';
 import { LEAGUES, LEAGUE_KEYS, CLUB_TEMPLATES, POS_HE, buildClub, pickBestXI, FORMATIONS, FORMATION_KEYS, STYLES } from './data.js';
 import * as C from './career.js';
@@ -8,6 +9,7 @@ import * as Pick from './pick-ui.js';
 import { loadSettings, saveSettings, loadCareers, countCareers, deleteCareer, isPersistent, saveCareer, backupOf, restoreBackup } from './storage.js';
 import { openModal, toast, confirmBox } from './ui-kit.js';
 import { mountCareer, renderShell, save, getCareer, showResultModal, afterMatch } from './ui.js';
+import { goalSong } from './audio.js';
 import { unlock, chant, setSound, setSpeech, sfx, startMenuMusic, stopMenuMusic, menuMusicOn, CHANNELS, setVolumes, getVolumes, hebrewVoices, setVoicePref, setSpeechRate, testVoice, voiceName } from './audio.js';
 import { renderHome, logoSvg } from './home.js';
 import { recordMatch, loadProfile, ACHIEVEMENTS } from './profile.js';
@@ -69,6 +71,7 @@ function showEntry() {
       tournament: () => { go(); showTournament(); },
       training: () => { go(); showTraining(); },
       clubs: () => { go(); showQuickMatch({ two: true }); },
+      store: () => openStore(),
       online: () => { go(); comingSoon('אונליין', 'משחק מול שחקנים אחרים ברשת צריך שרתי משחק, ואותם עוד לא בנינו. בינתיים אפשר לשחק נגד המחשב בכל המצבים.'); },
       settings: () => openSettings(),
       load: () => showLoad(),
@@ -535,8 +538,9 @@ function showQuickMatch(pre = {}) {
         <label class="f" style="width:auto">רמת קושי<select id="qm-diff">${Object.entries(C.DIFFICULTY).map(([k, d]) => `<option value="${k}" ${settings.difficulty === k ? 'selected' : ''}>${d.label}</option>`).join('')}</select></label>
         <label class="f" style="width:auto">המערך שלי<select id="qm-form"><option value="">אוטומטי</option>${FORMATION_KEYS.map((k) => `<option value="${k}" ${q.form === k ? 'selected' : ''}>${FORMATIONS[k].name}</option>`).join('')}</select></label>
         <label class="f" style="width:auto">סגנון<select id="qm-style">${Object.entries(STYLES).map(([k, s]) => `<option value="${k}" ${(q.style || 'balanced') === k ? 'selected' : ''}>${s.name}</option>`).join('')}</select></label>
-        <label class="f" style="width:auto">המדים שלי<select id="qm-kit"><option value="home" ${q.kit !== 'away' ? 'selected' : ''}>בית</option><option value="away" ${q.kit === 'away' ? 'selected' : ''}>חוץ</option></select></label>
+        <label class="f" style="width:auto">המדים שלי<select id="qm-kit"><option value="home" ${q.kit !== 'away' ? 'selected' : ''}>בית</option><option value="away" ${q.kit === 'away' ? 'selected' : ''}>חוץ</option>${Store.ownedOf('kit').map((id) => { const k = Store.kitOf(id); const v = `sp:${k.shirt}:${k.shorts}`; return `<option value="${v}" ${q.kit === v ? 'selected' : ''}>⭐ ${escapeHtml(Store.ITEMS[id].name)}</option>`; }).join('')}</select></label>
         <label class="f" style="width:auto">אצטדיון<select id="qm-stad"><option value="">של קבוצת הבית</option>${[...new Map(CLUB_TEMPLATES.map((c) => [c.stadium, c])).values()].sort((x, y) => y.capacity - x.capacity).map((c) => `<option value="${escapeHtml(c.name)}" ${q.stad === c.name ? 'selected' : ''}>${escapeHtml(c.stadium)} (${Math.round(c.capacity / 1000)} אלף)</option>`).join('')}</select></label>
+        <label class="f" style="width:auto">⏱ אורך המשחק<select id="qm-len">${[['quick', 'דקה וחצי'], ['m3', '3 דקות'], ['normal', '4 דקות'], ['m5', '5 דקות'], ['long', '8 דקות'], ['m10', '10 דקות']].map(([k, l]) => `<option value="${k}" ${(settings.matchLen || 'quick') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="f" style="width:auto">מזג אוויר<select id="qm-wx">${[['auto', 'אקראי'], ['clear', '☀️ בהיר'], ['rain', '🌧️ גשם'], ['snow', '❄️ שלג']].map(([k, l]) => `<option value="${k}" ${(q.weather || 'auto') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="f" style="width:auto">שעה<select id="qm-time">${[['auto', 'אקראי'], ['day', 'יום'], ['evening', 'ערב'], ['night', '🌙 לילה']].map(([k, l]) => `<option value="${k}" ${(q.time || 'auto') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="check"><input type="checkbox" id="qm-cer" ${q.ceremony ? 'checked' : ''}> טקס פתיחה עם התקווה</label>
@@ -557,6 +561,7 @@ function showQuickMatch(pre = {}) {
     $('#qm-cer', sh).addEventListener('change', (e) => { q.ceremony = e.target.checked; });
     $('#qm-two', sh).addEventListener('change', (e) => { q.two = e.target.checked; if (q.two) q.side = 'home'; render(); });
     $('#qm-wx', sh).addEventListener('change', (e) => { q.weather = e.target.value; });
+    $('#qm-len', sh).addEventListener('change', (e) => { settings.matchLen = e.target.value; applySettings(); });
     $('#qm-time', sh).addEventListener('change', (e) => { q.time = e.target.value; });
     $('#qm-form', sh).addEventListener('change', (e) => { q.form = e.target.value; });
     $('#qm-style', sh).addEventListener('change', (e) => { q.style = e.target.value; });
@@ -578,7 +583,7 @@ function startQuick(q, after = null) {
   if (q.form) { mine.formation = q.form; mine.lineup = pickBestXI(mine.players, q.form); }
   const st = STYLES[q.style || 'balanced']; mine.tactics = { style: q.style || 'balanced', pressure: st.pressure, line: st.line };
   if (q.stad) { const t = CLUB_TEMPLATES.find((c) => c.name === q.stad); if (t) { H.stadium = t.stadium; H.capacity = t.capacity; } }
-  const qc = { id: 'quick', quick: true, mode: 'manager', name: 'אני', clubs: { [H.name]: H, [A.name]: A }, club: mine.name, league: mine.league, difficulty: settings.difficulty, commentary: settings.commentary, selectedKit: q.kit === 'away' ? 'away' : 'home', opponentKit: 'auto', look: { skin: 'tan', hair: 'short', boots: '#22c55e' } };
+  const qc = { id: 'quick', quick: true, mode: 'manager', name: 'אני', clubs: { [H.name]: H, [A.name]: A }, club: mine.name, league: mine.league, difficulty: settings.difficulty, commentary: settings.commentary, selectedKit: q.kit && q.kit.startsWith('sp:') ? q.kit : q.kit === 'away' ? 'away' : 'home', opponentKit: 'auto', look: { skin: 'tan', hair: 'short', boots: '#22c55e' } };
   if (q.training) opp.players.forEach((p) => { p.ovr = Math.max(40, p.ovr - 12); p.stats = p.stats.map((x) => Math.max(30, x - 12)); });
   const fx = { opponent: opp.name, home: q.side === 'home', comp: 'friendly', compLabel: q.cup ? q.cup.label : q.training ? 'משחק אימון' : 'משחק ידידות', day: 1 + Math.floor(Math.random() * 300), knockout: !!q.cup, weather: q.weather || 'auto', time: q.time || 'auto', twoPlayer: !!q.two };
   playQuick(qc, fx, q, after);
@@ -637,7 +642,7 @@ function openCareer(career) {
   stopBackdrop();
   $('#entry').classList.add('hidden');
   $('#entry').innerHTML = '';
-  mountCareer(career, { openSettings, exit: showEntry, playMatch, remount: () => renderShell() });
+  mountCareer(career, { openSettings, exit: showEntry, playMatch, remount: () => renderShell(), get matchLen() { return settings.matchLen; } });
 }
 
 let matchRunning = false;
@@ -716,7 +721,7 @@ function openSettings() {
       <span class="muted" id="s-cloud" style="font-size:12.5px"></span></div>`}
     <b style="font-size:14px">♿ נגישות</b>
     <div class="row" style="flex-wrap:wrap"><label class="check"><input type="checkbox" id="s-big"> טקסט גדול</label><label class="check"><input type="checkbox" id="s-con"> ניגודיות גבוהה</label><label class="check"><input type="checkbox" id="s-rm"> פחות תנועה והבהובים</label></div>
-    <label class="f">אורך משחק<select id="s-len"><option value="quick">מהיר (דקה וחצי לכל המשחק)</option><option value="normal">רגיל (4 דקות)</option><option value="long">ארוך (8 דקות)</option></select></label>
+    <label class="f">אורך משחק<select id="s-len"><option value="quick">דקה וחצי לכל המשחק</option><option value="m3">3 דקות</option><option value="normal">4 דקות</option><option value="m5">5 דקות</option><option value="long">8 דקות</option><option value="m10">10 דקות</option></select></label>
     <label class="f">חבילת שידור<select id="s-bc"><option value="modern">מודרנית</option><option value="classic">קלאסית</option><option value="neon">ניאון</option></select></label>
     <label class="f">מצלמת משחק<select id="s-cam"><option value="broadcast">שידור (מומלץ)</option><option value="close">קרובה</option><option value="far">רחבה</option></select></label>
     <div class="row"><label class="check"><input type="checkbox" id="s-sound"> סאונד ואפקטים</label><label class="check"><input type="checkbox" id="s-comm"> שדרנות בעברית</label></div>
@@ -804,3 +809,44 @@ try {
   const h = location.hostname;
   if ('serviceWorker' in navigator && (h.endsWith('github.io') || h === 'localhost' || h === '127.0.0.1')) navigator.serviceWorker.register('./sw.js').catch(() => null);
 } catch (e) { /* ignore */ }
+
+// ===================== החנות =====================
+let storeCat = 'kit';
+function openStore() {
+  Store.refresh().then(() => { if (document.querySelector('.store-modal')) renderStore(); });
+  const md = openModal('<div class="store-modal"></div>', { cls: 'modal-wide' });
+  const root = md.m.querySelector('.store-modal');
+  function preview(id, it) {
+    if (it.cat === 'kit') return kitSwatch(it.shirt, it.shorts, 56);
+    if (it.cat === 'crest') return crestImg({ name: it.name, homeColor: '#1d4ed8', homeShorts: '#facc15', crest: { ...it.crest, c1: '#1d4ed8', c2: '#facc15' } }, 56);
+    return `<span class="st-ico">${{ song: '🎵', stadium: '🏟️', cel: '🕺', legend: '⭐' }[it.cat]}</span>`;
+  }
+  function renderStore() {
+    const bal = Store.balance();
+    const items = Object.entries(Store.ITEMS).filter(([, it]) => it.cat === storeCat);
+    const free = storeCat === 'song' ? [['song_classic', { name: Store.FREE_NAMES.song_classic, price: 0, cat: 'song' }]] : storeCat === 'stadium' ? [['stadium_club', { name: Store.FREE_NAMES.stadium_club, price: 0, cat: 'stadium' }]] : [];
+    const hint = { kit: 'המדים מופיעים בבחירת המדים במשחק המהיר ובמסך המשחק בקריירה.', crest: 'בוחרים את הסמל ללשונית המועדון בקריירה.', song: 'השיר שבשימוש מתנגן כשאתה מבקיע.', stadium: 'האצטדיון שבשימוש משמש במשחקים מהירים ובמשחקי הבית שלך.', cel: 'חגיגות שקנית מופיעות בבחירת החגיגה אחרי שער.', legend: 'שחקני אגדה מקוריים מצטרפים לקבוצה שלך במצב "הקבוצה שלי".' }[storeCat];
+    root.innerHTML = `<div class="row"><h2 style="margin:0">🛒 החנות</h2><span class="sp"></span><span class="st-bal">🪙 <bdi class="num">${bal.toLocaleString('he-IL')}</bdi></span><button class="btn btn-ghost btn-sm" data-close>סגירה</button></div>
+      <p class="muted" style="margin:6px 0 10px;font-size:13px">קונים רק במטבעות של המשחק, שמרוויחים מכל משחק: 150 על ניצחון, 70 על תיקו ו-30 על הפסד, ועוד אתגר יומי. אין כאן כסף אמיתי.${Account.signedIn() ? ' הקניות נשמרות בחשבון שלך.' : ' כאורח, הקניות נשמרות במכשיר הזה.'}</p>
+      <div class="subtabs">${Store.CATEGORIES.map(([k, ic, l]) => `<button class="btn btn-sm ${storeCat === k ? 'btn-gold' : 'btn-ghost'}" data-scat="${k}">${ic} ${l}</button>`).join('')}</div>
+      <p class="muted" style="margin:0 0 8px;font-size:12.5px">${hint}</p>
+      <div class="st-grid">${[...free, ...items].map(([id, it]) => {
+        const own = Store.owns(id), on = Store.equipped(it.cat) === id;
+        const label = it.cat === 'cel' || it.cat === 'legend' ? (own ? '✔ שלך' : `🪙 ${it.price}`) : on ? '✔ בשימוש' : own ? 'להשתמש' : `🪙 ${it.price}`;
+        const extra = it.player ? `<span class="muted" style="font-size:12px">${it.player.pos} • דירוג <bdi class="num">${it.player.ovr}</bdi></span>` : '';
+        return `<div class="st-item ${on ? 'on' : ''} ${own ? 'own' : ''}"><div class="st-prev">${preview(id, it)}</div><b>${escapeHtml(it.name)}</b>${extra}<div class="row" style="gap:6px;justify-content:center">${it.cat === 'song' ? `<button class="btn btn-ghost btn-sm" data-hear="${id}">▶ להאזין</button>` : ''}<button class="btn ${own ? 'btn-ghost' : 'btn-gold'} btn-sm" data-buy="${id}" ${(own && (it.cat === 'cel' || it.cat === 'legend')) || on ? 'disabled' : ''}>${label}</button></div></div>`;
+      }).join('')}</div>`;
+    root.querySelector('[data-close]').onclick = () => md.close();
+    root.querySelectorAll('[data-scat]').forEach((b) => (b.onclick = () => { storeCat = b.dataset.scat; sfx('click'); renderStore(); }));
+    root.querySelectorAll('[data-hear]').forEach((b) => (b.onclick = () => { unlock(); goalSong(true, b.dataset.hear); }));
+    root.querySelectorAll('[data-buy]').forEach((b) => (b.onclick = async () => {
+      const id = b.dataset.buy;
+      if (Store.owns(id)) { Store.equip(id); sfx('click'); toast('עכשיו בשימוש', 'ok'); renderStore(); return; }
+      b.disabled = true;
+      const r = await Store.buy(id);
+      toast(r.msg, r.ok ? 'ok' : 'err'); if (r.ok) sfx('reveal');
+      renderStore();
+    }));
+  }
+  renderStore();
+}

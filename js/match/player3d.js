@@ -417,6 +417,31 @@ export class PlayerModel {
           P.lhx = -Math.max(0, d) * 0.6; P.rhx = -Math.max(0, -d) * 0.6; P.lkx = Math.max(0, d); P.rkx = Math.max(0, -d);
           break;
         }
+        case 'cel_plane': {
+          // ידיים לצדדים כמו כנפיים, נטייה מצד לצד
+          const d = Math.sin(kk * Math.PI * 4);
+          P.lsx = 0; P.lsz = -1.5; P.rsx = 0; P.rsz = 1.5; P.lex = 0; P.rex = 0; P.bz = d * 0.28; P.bx = 0.12; P.hx = -0.1;
+          break;
+        }
+        case 'cel_salute': {
+          // הצדעה לקהל
+          const q = smooth(Math.min(1, kk * 3));
+          P.rsx = -2.3 * q; P.rsz = 0.75 * q; P.rex = -2.1 * q; P.lsx = 0.1; P.lsz = -0.15; P.hx = -0.1; P.bx = -0.05;
+          break;
+        }
+        case 'cel_flex': {
+          // שרירים: שתי ידיים מכופפות למעלה
+          const pulse = 0.15 * Math.abs(Math.sin(kk * Math.PI * 6));
+          P.lsx = -0.2; P.lsz = -1.45 - pulse; P.rsx = -0.2; P.rsz = 1.45 + pulse; P.lex = -1.9; P.rex = -1.9; P.hx = -0.2; P.bx = -0.08;
+          break;
+        }
+        case 'cel_backflip': {
+          // סלטה לאחור: קפיצה גבוהה וסיבוב שלם של הגוף
+          if (kk < 0.2) { const q = kk / 0.2; P.lkx = 0.9 * q; P.rkx = 0.9 * q; P.bpy = -0.25 * q; P.lsx = 0.6 * q; P.rsx = 0.6 * q; }
+          else if (kk < 0.62) { const q = (kk - 0.2) / 0.42; P.bpy = Math.sin(Math.PI * q) * 2.1; P.bx = -Math.PI * 2 * smooth(q); P.lkx = 1.5; P.rkx = 1.5; P.lsx = -2.6; P.rsx = -2.6; }
+          else { const q = Math.min(1, (kk - 0.62) / 0.15); P.lsx = -2.8 * q; P.lsz = -0.4; P.rsx = -2.8 * q; P.rsz = 0.4; P.lkx = 0.4 * (1 - q); P.rkx = 0.4 * (1 - q); }
+          break;
+        }
         case 'cel_knee': {
           const q = smooth(Math.min(1, kk * 2));
           P.bpy = -0.55 * q; P.bx = -0.25 * q; P.lhx = 0.05; P.rhx = 0.05; P.lkx = 1.65 * q; P.rkx = 1.65 * q; P.lax = 0.6; P.rax = 0.6;

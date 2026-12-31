@@ -7,7 +7,7 @@ let speechOn = true;
 
 // ערוצי סאונד עם עוצמה נפרדת לכל אחד (0 עד 1)
 export const CHANNELS = { music: 'מוזיקת רקע', commentary: 'שדרן', crowd: 'קהל ושירים', sfx: 'בעיטות ומסירות', ref: 'שופט ושריקות', stadium: 'אצטדיון והכרזות', menu: 'צלילי תפריטים' };
-const vol = { music: 0.3, commentary: 0.7, crowd: 0.4, sfx: 0.45, ref: 0.4, stadium: 0.35, menu: 0.3 };
+const vol = { music: 0.3, commentary: 0.7, crowd: 0.55, sfx: 0.45, ref: 0.4, stadium: 0.35, menu: 0.3 };
 const MASTER = 0.55;
 const bus = {};
 function busOf(ch) {
@@ -103,20 +103,20 @@ export function chant(kind = 'clap') {
   const out = busOf('crowd');
   const t0 = ctx.currentTime + 0.05;
   try {
-    const clap = (t, g0 = 0.15) => {
+    const clap = (t, g0 = 0.22) => {
       const n = ctx.createBufferSource(); n.buffer = noiseBuffer(0.12);
       const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1400; f.Q.value = 0.9;
       const g = ctx.createGain(); env(g, t, 0.004, g0, 0.09); n.connect(f).connect(g).connect(out); n.start(t);
     };
-    const voice = (t, dur, fr, g0 = 0.05) => {
+    const voice = (t, dur, fr, g0 = 0.08) => {
       const n = ctx.createBufferSource(); n.buffer = noiseBuffer(dur + 0.2);
       const f1 = ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = fr; f1.Q.value = 6;
       const f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = fr * 2.6; f2.Q.value = 5;
       const g = ctx.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(g0, t + 0.08); g.gain.setValueAtTime(g0, t + dur * 0.7); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
       n.connect(f1).connect(g); n.connect(f2).connect(g); g.connect(out); n.start(t); n.stop(t + dur + 0.2);
     };
-    if (kind === 'clap') { for (let r = 0; r < 4; r++) { const b = t0 + r * 1.6; clap(b); clap(b + 0.4); clap(b + 0.8); voice(b + 1.1, 0.4, 420, 0.05); } }
-    else if (kind === 'song') { const mel = [392, 440, 494, 440, 392, 330, 392, 440]; mel.forEach((fr, i) => voice(t0 + i * 0.42, 0.5, fr * 0.9, 0.05)); for (let i = 0; i < 8; i++) clap(t0 + i * 0.42, 0.08); }
+    if (kind === 'clap') { for (let r = 0; r < 4; r++) { const b = t0 + r * 1.6; clap(b); clap(b + 0.4); clap(b + 0.8); voice(b + 1.1, 0.4, 420, 0.08); } }
+    else if (kind === 'song') { const mel = [392, 440, 494, 440, 392, 330, 392, 440]; mel.forEach((fr, i) => voice(t0 + i * 0.42, 0.5, fr * 0.9, 0.08)); for (let i = 0; i < 8; i++) clap(t0 + i * 0.42, 0.12); }
     else if (kind === 'wave') { voice(t0, 2.2, 360, 0.06); }
   } catch (e) { /* ignore */ }
 }
@@ -125,14 +125,14 @@ export function startCrowd() {
   if (!ctx || !enabled || crowdNode) return;
   crowdNode = ctx.createBufferSource(); crowdNode.buffer = noiseBuffer(4); crowdNode.loop = true;
   const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 420; f.Q.value = 0.4;
-  crowdGain = ctx.createGain(); crowdGain.gain.value = 0.04;
+  crowdGain = ctx.createGain(); crowdGain.gain.value = 0.07;
   crowdNode.connect(f).connect(crowdGain).connect(busOf('crowd')); crowdNode.start();
 }
-export function crowdLevel(v) { lastCrowd = v; if (crowdGain && ctx) crowdGain.gain.setTargetAtTime((0.025 + v * 0.1) * duck, ctx.currentTime, 0.3); }
+export function crowdLevel(v) { lastCrowd = v; if (crowdGain && ctx) crowdGain.gain.setTargetAtTime((0.05 + v * 0.14) * duck, ctx.currentTime, 0.3); }
 export function crowdCheer(sec = 5) {
   if (!crowdGain || !ctx) return;
   const g = crowdGain.gain, t = ctx.currentTime;
-  g.cancelScheduledValues(t); g.setTargetAtTime(0.32, t, 0.15); g.setTargetAtTime((0.025 + lastCrowd * 0.1) * duck, t + sec, 0.8);
+  g.cancelScheduledValues(t); g.setTargetAtTime(0.32, t, 0.15); g.setTargetAtTime((0.05 + lastCrowd * 0.14) * duck, t + sec, 0.8);
 }
 export function stopCrowd() { try { if (crowdNode) crowdNode.stop(); } catch (e) { /* ignore */ } crowdNode = null; crowdGain = null; }
 
@@ -168,7 +168,7 @@ try { if ('speechSynthesis' in window) { findVoice(); speechSynthesis.onvoicesch
 // מצבי דיבור: רגוע, נרגש, שער
 const MOOD = { pa: { rate: 0.94, pitch: 0.85, vol: 0.6, ch: 'stadium' }, calm: { rate: 1.02, pitch: 1.0, vol: 0.7 }, excited: { rate: 1.08, pitch: 1.06, vol: 0.8 }, goal: { rate: 1.05, pitch: 1.1, vol: 0.85 } };
 let lastSpeak = 0, speaking = false, pending = null, duck = 1;
-function applyCrowd() { if (crowdGain && ctx) crowdGain.gain.setTargetAtTime((0.025 + lastCrowd * 0.1) * duck, ctx.currentTime, 0.25); }
+function applyCrowd() { if (crowdGain && ctx) crowdGain.gain.setTargetAtTime((0.05 + lastCrowd * 0.14) * duck, ctx.currentTime, 0.25); }
 let lastCrowd = 0.25;
 function say(text, mood) {
   const m = MOOD[mood] || MOOD.calm;
@@ -346,7 +346,14 @@ export function menuMusicOn() { return !!menuTimer; }
 
 // שיר שער: מנגינה מקורית קצרה ומקפיצה (בערך 6 שניות) עם תופים, דרך ערוץ האצטדיון
 const GOAL_MEL = [72, 72, 76, 79, 76, 72, 74, 77, 81, 77, 74, 79, 79, 83, 84, 84];
-export function goalSong(win = true) {
+const SONGS = {
+  song_anthem: [67, 72, 76, 79, 79, 77, 76, 74, 72, 74, 76, 72, 79, 84, 84, 84],
+  song_drums: [60, 60, 67, 60, 60, 67, 60, 72, 60, 60, 67, 60, 72, 71, 69, 67],
+  song_rock: [64, 64, 67, 69, 71, 69, 67, 64, 62, 64, 67, 64, 71, 72, 71, 76],
+  song_choir: [72, 74, 76, 77, 79, 77, 76, 74, 76, 77, 79, 81, 83, 81, 79, 84],
+};
+export function goalSong(win = true, songId = null) {
+  const MEL = SONGS[songId] || GOAL_MEL;
   if (!ctx || !enabled) return;
   const bus = ctx.createGain(); bus.gain.value = 0.0001; bus.connect(busOf('stadium'));
   const t0 = ctx.currentTime + 0.05;
@@ -354,7 +361,7 @@ export function goalSong(win = true) {
   bus.gain.setTargetAtTime(0.0001, t0 + 5, 0.4);
   const beat = 0.19;
   const shift = win ? 0 : -5;
-  GOAL_MEL.forEach((n, i) => {
+  MEL.forEach((n, i) => {
     const t = t0 + i * beat * (i % 4 === 3 ? 1.6 : 1) + Math.floor(i / 4) * beat * 0.6;
     for (const [type, mul, amp] of [['triangle', 1, 0.16], ['sine', 0.5, 0.08]]) {
       const o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();

@@ -1,4 +1,6 @@
 // מעטפת הקריירה וכל הלשוניות.
+import * as Store from './store.js';
+import * as Pro from './player-pro.js';
 import { escapeHtml, money, clamp, $, $$ } from './util.js';
 import { LEAGUES, LEAGUE_KEYS, POS_HE, POSITIONS, STAT_LABELS, STAT_LABELS_GK, PLAYSTYLES, NATIONS, cardTier, TIER_HE, lineupPlayers, teamStrength, COMPS, venueOf, FORMATIONS, FORMATION_KEYS, formationOf, FORMATION_HINT, STYLES } from './data.js';
 import * as C from './career.js';
@@ -18,7 +20,7 @@ let marketState = { q: '', pos: '', sub: 'market' };
 let leagueView = null;
 
 const TABS_MANAGER = [['m_match', '⚽', 'משחק'], ['m_lineup', '🧩', 'הרכב'], ['m_league', '🏆', 'טבלאות'], ['m_calendar', '📅', 'לוח שנה'], ['m_market', '💼', 'שוק והחתמות'], ['m_academy', '🌱', 'אקדמיה'], ['m_scout', '🔭', 'סקאוטינג'], ['m_talk', '🗣️', 'שיחה']];
-const TABS_PLAYER = [['m_match', '⚽', 'משחק'], ['m_lineup', '🧩', 'הרכב'], ['m_league', '🏆', 'טבלאות'], ['m_calendar', '📅', 'לוח שנה'], ['player_offers', '📩', 'הצעות וחוזה'], ['m_talk', '🗣️', 'שיחה']];
+const TABS_PLAYER = [['m_match', '⚽', 'משחק'], ['m_lineup', '🧩', 'הרכב'], ['m_league', '🏆', 'טבלאות'], ['m_calendar', '📅', 'לוח שנה'], ['player_pro', '💰', 'משימות וחנות'], ['player_offers', '📩', 'הצעות וחוזה'], ['m_talk', '🗣️', 'שיחה']];
 
 export function save() {
   if (!career) return;
@@ -39,6 +41,7 @@ let lastSaveToast = 0;
 export function mountCareer(c, h) {
   career = c; hooks = h || {};
   C.migrateCareer(career);
+  if (Store.applyLegends(career)) toast('⭐ שחקני האגדה שקנית הצטרפו לקבוצה שלך', 'ok');
   lineupSel = null;
   leagueView = career.tableView || career.league;
   const app = $('#app');
@@ -95,7 +98,7 @@ function refresh() { roundView = null; renderStats(); renderView(); save(); mayb
 function renderView() {
   const v = $('#view');
   const t = career.activeTab;
-  const fn = { m_match: viewMatch, m_lineup: viewLineup, m_league: viewLeague, m_calendar: viewCalendar, m_market: viewMarket, m_academy: viewAcademy, m_scout: viewScout, m_talk: viewTalk, player_offers: viewOffers, m_training: viewTraining, m_packs: viewPacks, m_club: viewClub }[t] || viewMatch;
+  const fn = { m_match: viewMatch, m_lineup: viewLineup, m_league: viewLeague, m_calendar: viewCalendar, m_market: viewMarket, m_academy: viewAcademy, m_scout: viewScout, m_talk: viewTalk, player_offers: viewOffers, player_pro: viewPro, m_training: viewTraining, m_packs: viewPacks, m_club: viewClub }[t] || viewMatch;
   fn(v);
 }
 
@@ -129,6 +132,7 @@ function viewMatch(v) {
         <button class="kit-btn ${career.selectedKit === 'home' ? 'selected' : ''}" data-kit="home">${kitSwatch(club.homeColor, club.homeShorts, 26)} בית</button>
         <button class="kit-btn ${career.selectedKit === 'away' ? 'selected' : ''}" data-kit="away">${kitSwatch(club.awayColor, club.awayShorts, 26)} חוץ</button>
         ${club.thirdColor ? `<button class="kit-btn ${career.selectedKit === 'third' ? 'selected' : ''}" data-kit="third">${kitSwatch(club.thirdColor, club.thirdShorts, 26)} שלישית</button>` : ''}
+        ${Store.ownedOf('kit').map((id) => { const k = Store.kitOf(id); const val = `sp:${k.shirt}:${k.shorts}`; return `<button class="kit-btn ${career.selectedKit === val ? 'selected' : ''}" data-kit="${val}">${kitSwatch(k.shirt, k.shorts, 26)} ⭐ ${escapeHtml(Store.ITEMS[id].name)}</button>`; }).join('')}
         <span class="sp"></span><b style="font-size:13px">היריבה:</b>
         <select id="opp-kit" style="width:auto;min-height:36px;padding:5px 10px"><option value="auto" ${career.opponentKit === 'auto' ? 'selected' : ''}>אוטומטי</option><option value="home" ${career.opponentKit === 'home' ? 'selected' : ''}>בית</option><option value="away" ${career.opponentKit === 'away' ? 'selected' : ''}>חוץ</option></select>
         ${kitSwatch(kits.theirs.shirt, kits.theirs.shorts, 26)}
@@ -154,6 +158,7 @@ function viewMatch(v) {
     side = `<div class="card"><h3>💪 כושר ומצב רוח</h3><div class="row"><b>כושר</b><span class="sp"></span><bdi class="num" style="font-weight:900">${career.playerForm}%</bdi></div><div class="meter" style="margin:6px 0 12px"><i style="width:${career.playerForm}%;background-position:${-career.playerForm * 2}px 0"></i></div>
       <div class="row" style="font-size:14px"><span>מצב רוח: <b>${mood}</b></span><span class="sp"></span><span>ממוצע ציונים <bdi class="num"><b>${avg}</b></bdi></span></div>
       <div class="row" style="font-size:14px;margin-top:6px"><span>⚽ <bdi class="num">${career.stats.goals}</bdi> שערים</span><span>🅰️ <bdi class="num">${career.stats.assists}</bdi> בישולים</span><span>👕 <bdi class="num">${career.stats.apps}</bdi> הופעות</span></div>
+      ${(() => { const pro = Pro.ensurePro(career); return pro ? `<div class="pro-mini"><div class="row"><b>🎯 המשימות למשחק הבא</b><span class="sp"></span><span class="chip y">💰 <bdi class="num">${Pro.kFmt(pro.cash)}</bdi></span></div>${(pro.match || []).map((m) => `<div class="pro-m"><span>${escapeHtml(m.label)}</span><b class="num">+${Pro.kFmt(m.reward)}</b></div>`).join('')}<button class="btn btn-ghost btn-sm" id="btn-pro">לחנות ולמשימות העונה</button></div>` : ''; })()}
       <div class="row" style="font-size:13px;margin-top:8px"><span class="chip ${career.playerBenched ? 'r' : 'g'}">${career.playerBenched ? 'בספסל' : 'בהרכב הפותח'}</span><span class="chip b">${escapeHtml(POS_HE[p.pos])} • מספר <bdi class="num">${p.num}</bdi></span></div></div>`;
   } else {
     const pd = career.decisions && career.decisions.pending;
@@ -172,6 +177,7 @@ function viewMatch(v) {
   const skip = $('#btn-skip', v); if (skip) skip.addEventListener('click', () => doSkip(fx));
   const ns = $('#btn-newseason', v); if (ns) ns.addEventListener('click', doNewSeason);
   const bd = $('#btn-dec', v); if (bd) bd.addEventListener('click', openDecision);
+  const bpro = $('#btn-pro', v); if (bpro) bpro.addEventListener('click', () => { sfx('click'); career.activeTab = 'player_pro'; renderShell(); });
 }
 
 function doSkip(fx) {
@@ -290,6 +296,7 @@ function viewClub(v) {
       <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:12px"><span>🏟️ <b>${escapeHtml(venueOf(club).stadium)}</b> • <bdi class="num">${venueOf(club).capacity.toLocaleString('he-IL')}</bdi> מקומות</span><span>🎵 ${escapeHtml(ClubM.CHANTS[club.chant] || ClubM.CHANTS.song)}</span><span>🎟️ כ-<bdi class="num">${money(ClubM.gateIncome(career, club))}</bdi> לכל משחק בית</span></div>
       <div class="row" style="margin-top:10px;gap:12px">${kitSwatch(club.homeColor, club.homeShorts, 40)}${kitSwatch(club.awayColor, club.awayShorts, 40)}${club.thirdColor ? kitSwatch(club.thirdColor, club.thirdShorts, 40) : ''}<span class="sp"></span><label class="row" style="gap:6px;font-size:13px;font-weight:700">שלישית<input type="color" id="third-c" value="${club.thirdColor || '#111827'}" style="width:38px;height:30px;border:0;background:none;padding:0"><input type="color" id="third-s" value="${club.thirdShorts || '#facc15'}" style="width:38px;height:30px;border:0;background:none;padding:0"></label></div>
       <div class="row" style="margin-top:10px;gap:8px"><button class="btn btn-ghost btn-sm" id="crest-up">🛡️ ${hasPhoto('crest:' + club.name) ? 'החלפת הסמל' : 'העלאת סמל משלך'}</button>${hasPhoto('crest:' + club.name) ? '<button class="btn btn-ghost btn-sm" id="crest-rm">חזרה לסמל המצויר</button>' : ''}<span class="muted" style="font-size:12px">נשמר רק במכשיר הזה</span><input type="file" accept="image/*" class="hidden" id="crest-file"></div>
+      ${Store.ownedOf('crest').length ? `<div class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap"><b style="font-size:13px">סמלים מהחנות:</b>${Store.ownedOf('crest').map((id) => `<button class="kit-btn" data-screst="${id}" title="${escapeHtml(Store.ITEMS[id].name)}">${crestImg({ ...club, crest: Store.crestFor(id, club) }, 26)} ${escapeHtml(Store.ITEMS[id].name)}</button>`).join('')}${club.storeCrest ? '<button class="kit-btn" data-screst="orig">↩ הסמל המקורי</button>' : ''}</div>` : ''}
       ${(career.trophies || []).length ? `<div style="margin-top:10px">${career.trophies.map((t) => `<span class="chip y" style="margin:2px">🏆 ${escapeHtml(t.name)} • עונה <bdi class="num">${t.season}</bdi></span>`).join('')}</div>` : ''}</div>
     <div class="card"><h3>🏗️ מתקנים</h3>${lvRows(m.facilities, ClubM.FACILITIES)}</div>
     <div class="card"><h3>👥 צוות מקצועי</h3>${lvRows(m.staff, ClubM.STAFF)}</div>
@@ -307,6 +314,12 @@ function viewClub(v) {
   }));
   const cf = $('#crest-file', v);
   $('#crest-up', v).addEventListener('click', () => { cf.value = ''; cf.click(); });
+  $$('[data-screst]', v).forEach((b) => b.addEventListener('click', () => {
+    const id = b.dataset.screst;
+    if (id === 'orig') { club.crest = club.origCrest || null; club.storeCrest = null; }
+    else { if (!club.storeCrest) club.origCrest = club.crest || null; club.crest = Store.crestFor(id, club); club.storeCrest = id; }
+    sfx('click'); save(); refresh();
+  }));
   cf.addEventListener('change', async () => { const f = cf.files[0]; if (!f) return; try { setPhoto('crest:' + club.name, await cropImageFile(f)); toast('הסמל נשמר', 'ok'); renderShell(); } catch (e) { toast('לא הצלחתי לקרוא את התמונה', 'err'); } });
   const crm = $('#crest-rm', v); if (crm) crm.addEventListener('click', () => { setPhoto('crest:' + club.name, null); renderShell(); });
   const tc = $('#third-c', v), ts = $('#third-s', v);
@@ -441,8 +454,8 @@ function preMatch(fx) {
   const side = (c) => { const F = formationOf(c.formation); return `<div class="pm-side"><div class="row" style="gap:8px">${crestImg(c, 40)}<div><b>${escapeHtml(c.name)}</b><div class="muted" style="font-size:12.5px">מערך <bdi class="num">${F.name}</bdi> • דירוג <bdi class="num">${teamStrength(c).toFixed(0)}</bdi> • 👔 ${escapeHtml(coach(c))}</div></div></div>${miniPitch(c, F, false)}</div>`; };
   const md = openModal(`<h2>📋 ההרכבים</h2><p class="muted" style="margin:0 0 10px;text-align:center">🏟️ ${escapeHtml(ven.stadium)} • <bdi class="num">${ven.capacity.toLocaleString('he-IL')}</bdi> מקומות • ${escapeHtml(fx.compLabel)}</p>
     <div class="pm-grid">${side(home)}${side(away)}</div>
-    <div class="row" style="margin-top:12px;justify-content:center">${career.mode === 'manager' ? '<button class="btn btn-ghost" data-pm="edit">✏️ שנה הרכב וטקטיקה</button>' : ''}<button class="btn btn-primary btn-lg" data-pm="go">▶ יוצאים למגרש</button></div>`, { cls: 'modal-wide' });
-  const go = md.m.querySelector('[data-pm=go]'); go.onclick = () => { md.close(); hooks.playMatch && hooks.playMatch(fx); };
+    <div class="row" style="margin-top:12px;justify-content:center"><label class="f" style="width:auto">⏱ אורך המשחק<select id="pm-len">${[['quick', 'דקה וחצי'], ['m3', '3 דקות'], ['normal', '4 דקות'], ['m5', '5 דקות'], ['long', '8 דקות'], ['m10', '10 דקות']].map(([k, l]) => `<option value="${k}" ${(career.matchLen || hooks.matchLen || 'quick') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>${career.mode === 'manager' ? '<button class="btn btn-ghost" data-pm="edit">✏️ שנה הרכב וטקטיקה</button>' : ''}<button class="btn btn-primary btn-lg" data-pm="go">▶ יוצאים למגרש</button></div>`, { cls: 'modal-wide' });
+  const go = md.m.querySelector('[data-pm=go]'); go.onclick = () => { career.matchLen = md.m.querySelector('#pm-len').value; fx.matchLen = career.matchLen; save(); md.close(); hooks.playMatch && hooks.playMatch(fx); };
   const ed = md.m.querySelector('[data-pm=edit]'); if (ed) ed.onclick = () => { md.close(); career.activeTab = 'm_lineup'; lineupSel = null; renderShell(); };
   setTimeout(() => go.focus(), 30);
 }
@@ -776,4 +789,38 @@ function viewPacks(v) {
     if (!r || !r.ok) { toast(r ? r.reason : 'לא הצלחתי', 'err'); return; }
     sfx('coin'); toast(`נמכר ב-${money(r.value)}`, 'ok'); refresh();
   }));
+}
+
+// ===================== קריירת שחקן: משימות, כסף וחנות =====================
+function viewPro(v) {
+  const pro = Pro.ensurePro(career);
+  const p = me();
+  if (!pro || !p) { v.innerHTML = '<div class="card"><p class="muted">המשימות והחנות זמינות בקריירת שחקן.</p></div>'; return; }
+  const names = p.pos === 'GK' ? Pro.STAT_NAMES_GK : Pro.STAT_NAMES;
+  const cap = Pro.statCap(p);
+  const gear = (kind, title) => `<div class="card"><h3>${title}</h3><div class="pro-gear">${Pro.GEAR[kind].map(([id, nm, cost, col]) => {
+    const owned = pro.owned[kind].includes(id), on = pro.equipped[kind] === id;
+    const sw = col === 'club' ? C.squadOf(career).homeColor : col;
+    return `<button class="pro-item ${on ? 'on' : ''}" data-gear="${kind}:${id}"><span class="sw" style="background:${sw || 'transparent'}"></span><b>${escapeHtml(nm)}</b><span class="num">${on ? 'עליך' : owned ? 'שלך' : cost ? Pro.kFmt(cost) : 'חינם'}</span></button>`;
+  }).join('')}</div></div>`;
+  v.innerHTML = `<div class="pro-wrap">
+    <div class="card pro-wallet"><div><span class="muted">הכסף שלך</span><b class="num">${Pro.kFmt(pro.cash)}</b></div><div><span class="muted">הרווחת העונה והקריירה</span><b class="num">${Pro.kFmt(pro.earned)}</b></div><p class="muted" style="margin:0;font-size:12.5px">מרוויחים שכר על כל משחק, בונוס על שערים, בישולים, ניצחונות וציון גבוה, ופרסים על משימות.</p></div>
+    <div class="cols-2">
+      <div class="grid">
+        <div class="card"><h3>🎯 משימות למשחק הבא</h3>${(pro.match || []).map((m) => `<div class="pro-m"><span>${escapeHtml(m.label)}</span><b class="num">+${Pro.kFmt(m.reward)}</b></div>`).join('') || '<p class="muted">המשימות יופיעו לפני המשחק הבא.</p>'}</div>
+        <div class="card"><h3>🏅 משימות העונה</h3>${(pro.season || []).map((s) => { const pct = s.kind === 'avg' ? Math.min(100, (pro.apps / 10) * 100) : Math.min(100, (s.progress / s.target) * 100); return `<div class="pro-s ${s.done ? 'done' : ''}"><div class="row"><span>${s.done ? '✅ ' : ''}${escapeHtml(s.label)}</span><span class="sp"></span><b class="num">+${Pro.kFmt(s.reward)}</b></div><div class="meter"><i style="width:${s.done ? 100 : pct}%"></i></div><span class="muted num" style="font-size:12px">${s.kind === 'avg' ? `ממוצע ${s.progress || 0} אחרי ${pro.apps} משחקים` : `${s.progress}/${s.target}`}</span></div>`; }).join('')}</div>
+        <div class="card"><h3>🧾 הכנסות אחרונות</h3>${pro.log.length ? pro.log.slice(0, 6).map((l) => `<div class="pro-m"><span class="muted" style="font-size:12.5px">${escapeHtml(C.dayLabel(l.day))} • ${escapeHtml(l.why)}</span><b class="num">+${Pro.kFmt(l.k)}</b></div>`).join('') : '<p class="muted">עוד אין הכנסות. שחק את המשחק הבא!</p>'}</div>
+      </div>
+      <div class="grid">
+        <div class="card"><h3>🏋️ אימון אישי: שפר את עצמך</h3><p class="muted" style="margin-top:0;font-size:12.5px">כל אימון מוסיף נקודה לתכונה. כל 6 נקודות מעלות את הדירוג הכללי שלך (עכשיו <b class="num">${p.ovr}</b>). התקרה לפי הפוטנציאל: <b class="num">${cap}</b>.</p>
+          <div class="pro-train">${p.stats.map((x, i) => `<div class="pro-t"><span>${names[i]}</span><b class="num">${x}</b><button class="btn btn-blue btn-sm" data-train="${i}" ${x >= cap ? 'disabled' : ''}>${x >= cap ? 'מקסימום' : `+1 • ${Pro.kFmt(Pro.trainCost(x))}`}</button></div>`).join('')}</div></div>
+        ${gear('boots', '👟 נעליים')}
+        ${gear('gloves', '🧤 כפפות')}
+        <div class="card"><h3>⚡ פינוקים לפני משחק</h3>${Pro.BOOSTS.map(([id, nm, cost]) => `<div class="pro-m"><span>${escapeHtml(nm)}</span><button class="btn btn-gold btn-sm" data-boost="${id}">${Pro.kFmt(cost)}</button></div>`).join('')}</div>
+      </div>
+    </div></div>`;
+  const done = (r) => { toast(r.msg, r.ok ? 'ok' : 'err'); if (r.ok) { sfx(r.up ? 'reveal' : 'coin'); save(); } renderView(); };
+  $$('[data-train]', v).forEach((b) => b.addEventListener('click', () => done(Pro.buyTraining(career, +b.dataset.train))));
+  $$('[data-gear]', v).forEach((b) => b.addEventListener('click', () => { const [k, id] = b.dataset.gear.split(':'); done(Pro.buyGear(career, k, id)); }));
+  $$('[data-boost]', v).forEach((b) => b.addEventListener('click', () => done(Pro.buyBoost(career, b.dataset.boost))));
 }
