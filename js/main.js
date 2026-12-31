@@ -529,7 +529,7 @@ function showQuickMatch(pre = {}) {
     q.a = pickClub(q.al, q.a, q.h);
     shellOf(entry).innerHTML = `
       <div class="row" style="margin-bottom:14px"><button class="btn btn-ghost btn-sm" id="qm-back">→ חזרה</button><h2 style="font-size:24px;font-weight:900">🎮 משחק מהיר</h2></div>
-      <div class="pk-stage qm-grid">${sideHtml('h', q.hl, q.h, `🏠 קבוצת הבית${q.side === 'home' ? ' • אני' : ''}`)}<div class="qm-vs"><span>VS</span><button class="pk-swap" id="qm-swap" aria-label="החלפת צדדים">⇄</button><span class="pk-mine">${q.side === 'home' ? 'אני בבית' : 'אני בחוץ'}</span></div>${sideHtml('a', q.al, q.a, `✈️ קבוצת החוץ${q.side === 'away' ? ' • אני' : ''}`)}</div>
+      <div class="pk-stage qm-grid">${sideHtml('h', q.hl, q.h, `🏠 קבוצת הבית${q.side === 'home' ? ' • אני' : ''}`)}<div class="qm-vs"><span>VS</span><button class="pk-swap" id="qm-swap" aria-label="החלפת צדדים">⇄</button><span class="pk-mine">${q.side === 'home' ? 'אני בבית' : 'אני בחוץ'}</span><button class="pk-ready" id="qm-ready">מוכן ✔</button></div>${sideHtml('a', q.al, q.a, `✈️ קבוצת החוץ${q.side === 'away' ? ' • אני' : ''}`)}</div>
       <div class="card" style="margin-top:12px"><div class="row" style="flex-wrap:wrap;gap:12px">
         <div><b style="font-size:13px;color:#cbd5e1">אני משחק עם</b><div class="opt-row" style="margin-top:5px"><button class="opt ${q.side === 'home' ? 'on' : ''}" data-side="home">קבוצת הבית</button><button class="opt ${q.side === 'away' ? 'on' : ''}" data-side="away">קבוצת החוץ</button></div></div>
         <label class="f" style="width:auto">רמת קושי<select id="qm-diff">${Object.entries(C.DIFFICULTY).map(([k, d]) => `<option value="${k}" ${settings.difficulty === k ? 'selected' : ''}>${d.label}</option>`).join('')}</select></label>
@@ -558,6 +558,7 @@ function showQuickMatch(pre = {}) {
     $('#qm-diff', sh).addEventListener('change', (e) => { settings.difficulty = e.target.value; applySettings(); });
     $('#qm-rand', sh).onclick = () => { const all = CLUB_TEMPLATES; const x = all[Math.floor(Math.random() * all.length)]; let y = x; while (y === x) y = all[Math.floor(Math.random() * all.length)]; q.hl = x.league; q.h = x.name; q.al = y.league; q.a = y.name; sfx('click'); render(); };
     $('#qm-go', sh).onclick = () => startQuick(q);
+    $('#qm-ready', sh).onclick = () => startQuick(q);
   };
   render();
 }

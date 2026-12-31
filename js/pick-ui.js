@@ -14,6 +14,15 @@ export function lineRatings(club) {
   const sq = club.squad || club.players || [];
   return { att: topAvg(sq, ATT, 3) || club.strength, mid: topAvg(sq, MID, 3) || club.strength, def: topAvg(sq, DEF, 4) || club.strength };
 }
+// ממוצע הליגה לכל קו, כדי להראות חץ למעלה או למטה
+const avgCache = {};
+function leagueAvg(lk) {
+  if (avgCache[lk]) return avgCache[lk];
+  const cl = clubsOf(lk).map(lineRatings);
+  const m = (k) => cl.reduce((t, r) => t + r[k], 0) / Math.max(1, cl.length);
+  return (avgCache[lk] = { att: m('att'), mid: m('mid'), def: m('def') });
+}
+function arrow(v, avg) { return v >= avg + 1.5 ? '<em class="up">▲</em>' : v <= avg - 1.5 ? '<em class="dn">▼</em>' : '<em class="eq">–</em>'; }
 export function starsOf(strength) { return clamp(Math.round(((strength - 58) / 5.2) * 2) / 2, 0.5, 5); }
 export function starsHtml(strength) {
   const s = starsOf(strength);
@@ -29,14 +38,14 @@ export function clubsOf(lk) { return CLUB_TEMPLATES.filter((c) => c.league === l
 // כרטיס בחירה. key מזהה את הצד (למשל h או a), label כותרת קטנה למעלה
 export function pickCardHtml(key, lk, club, label, extra = '') {
   const r = lineRatings(club);
-  return `<div class="pk-card" data-pk="${key}">
+  return `<div class="pk-card" data-pk="${key}" data-sidelabel="${key === 'a' ? 'חוץ' : key === 'h' ? 'בית' : ''}">
     ${label ? `<div class="pk-label">${label}</div>` : ''}
     <div class="pk-step pk-league"><button class="pk-arrow" data-pkl="${key}" data-d="-1" aria-label="הליגה הקודמת">›</button><span class="pk-step-mid">${flagHtml(lk)}<b>${escapeHtml(LEAGUES[lk].short)}</b></span><button class="pk-arrow" data-pkl="${key}" data-d="1" aria-label="הליגה הבאה">‹</button></div>
     <div class="pk-main">
       <div class="pk-step pk-team"><button class="pk-arrow" data-pkc="${key}" data-d="-1" aria-label="הקבוצה הקודמת">›</button><h3>${escapeHtml(club.name)}</h3><button class="pk-arrow" data-pkc="${key}" data-d="1" aria-label="הקבוצה הבאה">‹</button></div>
       <div class="pk-crest">${crestImg(club, 132)}</div>
       ${starsHtml(club.strength)}
-      <div class="pk-lines"><span><i>התקפה</i><b><bdi class="num">${r.att}</bdi></b></span><span><i>קשר</i><b><bdi class="num">${r.mid}</bdi></b></span><span><i>הגנה</i><b><bdi class="num">${r.def}</bdi></b></span></div>
+      <div class="pk-lines">${[['att', 'התקפה'], ['mid', 'קשר'], ['def', 'הגנה']].map(([k, l]) => `<span><i>${l}</i><b><bdi class="num">${r[k]}</bdi>${arrow(r[k], leagueAvg(lk)[k])}</b></span>`).join('')}</div>
       <div class="pk-kits">${kitSwatch(club.homeColor, club.homeShorts, 30)}${kitSwatch(club.awayColor, club.awayShorts, 30)}</div>
     </div>
     <div class="pk-foot">${escapeHtml(LEAGUES[lk].name)}${extra}</div>
