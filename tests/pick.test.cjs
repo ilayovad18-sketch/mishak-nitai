@@ -1,0 +1,36 @@
+const { JSDOM, VirtualConsole } = require('/home/user/tools/node_modules/jsdom');
+const fs = require('fs');
+const errors = []; const vc = new VirtualConsole();
+vc.on('error', (e) => errors.push(String(e && e.stack || e))); vc.on('jsdomError', (e) => { if (!/Not implemented|getContext/.test(String(e))) errors.push(String(e.stack || e)); });
+const html = fs.readFileSync('/mnt/project-files/fc-game/index.html', 'utf8').replace(/<script type="module"[^>]*><\/script>/, '').replace(/<script type="importmap">.*?<\/script>/, '');
+const dom = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true, url: 'https://example.test/', virtualConsole: vc });
+const w = dom.window; w.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {} });
+w.HTMLCanvasElement.prototype.getContext = function () { return null; }; w.speechSynthesis = { getVoices: () => [], speak() {}, cancel() {} };
+w.eval(fs.readFileSync('/tmp/bundle-iife.js', 'utf8'));
+{ const g = w.document.querySelector('[data-act=guest]'); if (g) g.dispatchEvent(new w.MouseEvent('click', { bubbles: true })); }
+const d = w.document, $ = (s) => d.querySelector(s); const click = (el) => { if (!el) throw new Error('missing'); el.dispatchEvent(new w.MouseEvent('click', { bubbles: true })); };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) errors.push(m); };
+(async () => {
+  await wait(50);
+  click($('[data-act=kickoff]')); await wait(10);
+  ok(d.querySelectorAll('.pk-card').length === 2, 'two pick cards');
+  const n0 = $('[data-pk=h] h3').textContent;
+  click($('[data-pkc=h][data-d="1"]')); await wait(5);
+  const n1 = $('[data-pk=h] h3').textContent; ok(n0 !== n1, 'team arrow ' + n0 + ' -> ' + n1);
+  click($('[data-pkl=a][data-d="1"]')); await wait(5);
+  ok(/ספרד|אנגליה|איטליה|גרמניה|צרפת|ישראל/.test($('[data-pk=a] .pk-step-mid').textContent), 'league arrow ' + $('[data-pk=a] .pk-step-mid').textContent);
+  ok(d.querySelectorAll('.pk-lines b').length === 6, 'att/mid/def numbers ' + [...d.querySelectorAll('[data-pk=h] .pk-lines b')].map(b=>b.textContent).join('/'));
+  click($('#qm-swap')); await wait(5); ok(/אני בחוץ/.test($('.pk-mine').textContent), 'swap side');
+  fs.writeFileSync('/tmp/w/qm.html', '<!doctype html><html dir="rtl" lang="he"><head><meta charset="utf-8"><link rel="stylesheet" href="file:///mnt/project-files/fc-game/css/style.css"></head><body>' + $('#entry').outerHTML + '</body></html>');
+  click($('#qm-back')); await wait(10);
+  click($('[data-act=career]')); await wait(5); click($('[data-c=manager]')); await wait(15);
+  ok(!!$('.pk-single .pk-card'), 'studio pick card'); ok(d.querySelectorAll('.pk-coach').length >= 10, 'coach grid ' + d.querySelectorAll('.pk-coach').length);
+  const coach = d.querySelectorAll('.pk-coach')[3]; const cn = coach.dataset.coachClub; click(coach); await wait(5);
+  ok($('[data-pk=s] h3').textContent === cn, 'coach selects club ' + cn);
+  click($('#st-outfit')); await wait(5); ok(/חליפה כהה/.test($('#st-outfit').textContent), 'outfit cycles');
+  fs.writeFileSync('/tmp/w/st.html', '<!doctype html><html dir="rtl" lang="he"><head><meta charset="utf-8"><link rel="stylesheet" href="file:///mnt/project-files/fc-game/css/style.css"></head><body>' + $('#entry').outerHTML + '</body></html>');
+  click($('#st-start')); await wait(30);
+  ok($('.topbar h1').textContent === cn, 'career starts with that club');
+  console.log('ERRORS', errors.length, errors.slice(0, 3));
+})();

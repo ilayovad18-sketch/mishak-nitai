@@ -4,6 +4,7 @@ import { LEAGUES, LEAGUE_KEYS, CLUB_TEMPLATES, POS_HE, buildClub, pickBestXI, FO
 import * as C from './career.js';
 import { crestImg, kitSwatch, portraitSvg, SKIN, CREST_EMBLEMS } from './art.js';
 import * as ClubM from './club.js';
+import * as Pick from './pick-ui.js';
 import { loadSettings, saveSettings, loadCareers, countCareers, deleteCareer, isPersistent, saveCareer, backupOf, restoreBackup } from './storage.js';
 import { openModal, toast, confirmBox } from './ui-kit.js';
 import { mountCareer, renderShell, save, getCareer, showResultModal, afterMatch } from './ui.js';
@@ -341,6 +342,7 @@ function showLoad() {
 }
 
 // ===================== סטודיו =====================
+const OUTFITS = [['בצבעי המועדון', ''], ['חליפה כהה', '#111827'], ['חולצה לבנה', '#f1f5f9'], ['אימונית אפורה', '#475569']];
 function showStudio(mode) {
   const ult = mode === 'ultimate';
   if (ult) mode = 'manager';
@@ -364,7 +366,9 @@ function showStudio(mode) {
             <div class="row" style="align-items:end"><label class="f" style="flex:2">שם הקבוצה<input type="text" id="st-cname" maxlength="24" value="${escapeHtml(st.clubName)}"></label><label class="f" style="flex:1">קיצור (3 אותיות)<input type="text" id="st-ccode" maxlength="4" value="${escapeHtml(st.clubCode)}" dir="ltr"></label></div>
             <div class="row">${[['home', 'חולצת בית'], ['homeShorts', 'מכנסי בית'], ['away', 'חולצת חוץ'], ['awayShorts', 'מכנסי חוץ']].map(([k, l]) => `<label class="row" style="gap:6px;font-weight:700;font-size:13px">${l}<input type="color" data-col="${k}" value="${st[k]}" style="width:42px;height:32px;border:0;background:none;padding:0"></label>`).join('')}</div>
             <p class="muted" style="margin:0;font-size:13px">הקבוצה שלך תיכנס ל${escapeHtml(LEAGUES[st.league].name)} במקום ${escapeHtml(weakest.name)}, עם סגל של 22 שחקנים אמיתיים בדירוג 62 עד 73 ו-€25M לחבילות ולקניות.</p>
-          </div>` : `<div><b style="font-size:13px;color:#cbd5e1">בחר מועדון</b><div class="club-grid" style="margin-top:6px">${clubs.map((c) => `<button class="club-opt ${c.name === st.club ? 'selected' : ''}" data-club="${escapeHtml(c.name)}">${crestImg(c, 44)}<b>${escapeHtml(c.name)}</b><span class="muted" style="font-size:12px">תקציב <bdi class="num">${money(c.budgetM)}</bdi></span><span class="kits">${kitSwatch(c.homeColor, c.homeShorts, 22)}${kitSwatch(c.awayColor, c.awayShorts, 22)}</span></button>`).join('')}</div></div>`}
+          </div>` : `<div class="pk-stage pk-single">${Pick.pickCardHtml('s', st.league, club, mode === 'manager' ? '👔 המועדון שתאמן' : '⚡ המועדון שלך', `<span class="muted"> • תקציב <bdi class="num">${money(club.budgetM)}</bdi> • 🏟️ ${escapeHtml(club.stadium)}</span>`)}</div>
+          <div><b style="font-size:13px;color:#cbd5e1">כל הקבוצות ב${escapeHtml(LEAGUES[st.league].name)}</b><div class="club-strip" style="margin-top:6px">${clubs.map((c) => `<button class="club-opt mini ${c.name === st.club ? 'selected' : ''}" data-club="${escapeHtml(c.name)}" title="${escapeHtml(c.name)}">${crestImg(c, 34)}<b>${escapeHtml(c.name)}</b></button>`).join('')}</div></div>
+          ${mode === 'manager' ? `<div><b style="font-size:13px;color:#cbd5e1">המאמנים בליגה: בחר את המאמן שתחליף</b>${Pick.coachGridHtml(st.league, st.club)}</div>` : ''}`}
           ${mode === 'player' ? `<div class="row" style="align-items:end"><div style="flex:2"><b style="font-size:13px;color:#cbd5e1">עמדה</b><div class="opt-row" style="margin-top:5px">${['ST', 'LW', 'RW', 'CAM', 'CM'].map((p) => `<button class="opt ${st.pos === p ? 'on' : ''}" data-pos="${p}" title="${POS_HE[p]}"><bdi class="num">${p}</bdi></button>`).join('')}</div></div><label class="f" style="flex:1">מספר חולצה (1–99)<input type="number" id="st-num" min="1" max="99" value="${st.num}"></label></div>` : ''}
           <div><b style="font-size:13px;color:#cbd5e1">${mode === 'player' ? 'מראה השחקן' : 'מראה המאמן (על הקווים)'}</b>
             <div class="opt-row" style="margin-top:5px">${[['light', 'בהיר'], ['tan', 'שזוף'], ['med', 'ים-תיכוני'], ['dark', 'כהה']].map(([k, l]) => `<button class="opt ${st.skin === k ? 'on' : ''}" data-skin="${k}"><span style="display:inline-block;width:14px;height:14px;border-radius:50%;background:${SKIN[k]};vertical-align:-2px"></span> ${l}</button>`).join('')}</div>
@@ -373,7 +377,7 @@ function showStudio(mode) {
           </div>
         </div>
         <div class="grid" style="gap:12px;align-content:start">
-          <div class="card preview-card"><div style="width:150px;height:150px;border-radius:50%;overflow:hidden;background:radial-gradient(circle,#1e3a8a,#0b1220);border:3px solid ${st.boots}">${portraitSvg(preview, club.homeColor)}</div><b style="margin-top:8px;font-size:18px">${escapeHtml(st.name || 'ללא שם')}</b><span class="muted">${mode === 'player' ? `${POS_HE[st.pos]} • #<bdi class="num">${st.num}</bdi>` : 'המאמן הראשי'} • ${escapeHtml(st.ultimate ? st.clubName : st.club)}</span><div class="row" style="margin-top:8px">${crestImg(club, 50)}${kitSwatch(club.homeColor, club.homeShorts, 36)}${kitSwatch(club.awayColor, club.awayShorts, 36)}</div></div>
+          <div class="card preview-card pk-hero"><div class="pk-hero-face" style="border-color:${st.boots}">${portraitSvg(preview, OUTFITS[st.outfit || 0][1] || club.homeColor)}</div>${mode === 'manager' ? `<button class="btn btn-ghost btn-sm" id="st-outfit" style="margin-top:6px">👔 שנה תלבושת: ${OUTFITS[st.outfit || 0][0]}</button>` : ''}<b style="margin-top:8px;font-size:18px">${escapeHtml(st.name || 'ללא שם')}</b><span class="muted">${mode === 'player' ? `${POS_HE[st.pos]} • #<bdi class="num">${st.num}</bdi>` : 'המאמן הראשי'} • ${escapeHtml(st.ultimate ? st.clubName : st.club)}</span><div class="row" style="margin-top:8px">${crestImg(club, 50)}${kitSwatch(club.homeColor, club.homeShorts, 36)}${kitSwatch(club.awayColor, club.awayShorts, 36)}</div></div>
           <div class="card" style="font-size:14px"><b>רמת קושי:</b> ${escapeHtml(C.DIFFICULTY[settings.difficulty].label)} <span class="muted">(אפשר לשנות במסך הבית)</span><br><b>מכשיר:</b> ${controlMode() === 'mobile' ? 'טלפון (מגע)' : 'מחשב (מקלדת ועכבר)'}</div>
           <button class="btn btn-primary btn-lg" id="st-start">🚀 ${st.ultimate ? 'צור את הקבוצה' : 'התחל קריירה'}</button>
         </div>
@@ -383,11 +387,17 @@ function showStudio(mode) {
     $('#st-name', sh).addEventListener('change', (e) => { st.name = e.target.value.trim() || 'איתי כהן'; render(); });
     $('#st-league', sh).addEventListener('change', (e) => { st.league = e.target.value; st.club = null; render(); });
     $$('[data-club]', sh).forEach((b) => b.addEventListener('click', () => { st.club = b.dataset.club; sfx('click'); render(); }));
+    Pick.bindPick(sh, {
+      onLeague: (k, d) => { st.league = Pick.stepLeague(st.league, d); st.club = null; sfx('click'); render(); },
+      onClub: (k, d) => { st.club = Pick.stepClub(st.league, st.club, d); sfx('click'); render(); },
+      onCoach: (name) => { st.club = name; sfx('click'); render(); },
+    });
     $$('[data-pos]', sh).forEach((b) => b.addEventListener('click', () => { st.pos = b.dataset.pos; render(); }));
     $$('[data-skin]', sh).forEach((b) => b.addEventListener('click', () => { st.skin = b.dataset.skin; render(); }));
     $$('[data-hair]', sh).forEach((b) => b.addEventListener('click', () => { st.hair = b.dataset.hair; render(); }));
     const num = $('#st-num', sh); if (num) num.addEventListener('change', () => { st.num = Math.max(1, Math.min(99, parseInt(num.value, 10) || 9)); render(); });
     $('#st-boots', sh).addEventListener('change', (e) => { st.boots = e.target.value; render(); });
+    const so = $('#st-outfit', sh); if (so) so.onclick = () => { st.outfit = ((st.outfit || 0) + 1) % OUTFITS.length; sfx('click'); render(); };
     $('#st-comm', sh).addEventListener('change', (e) => { st.commentary = e.target.checked; });
     const cn = $('#st-cname', sh); if (cn) cn.addEventListener('change', () => { st.clubName = cn.value.trim() || 'הקבוצה שלי'; render(); });
     const cc = $('#st-ccode', sh); if (cc) cc.addEventListener('change', () => { st.clubCode = (cc.value.trim() || 'MYT').toUpperCase().slice(0, 4); render(); });
@@ -509,20 +519,17 @@ function showQuickMatch(pre = {}) {
     return list.some((c) => c.name === cur && c.name !== avoid) ? cur : (list.find((c) => c.name !== avoid) || list[0]).name;
   };
   const sideHtml = (key, lk, cur, label) => {
-    const list = CLUB_TEMPLATES.filter((c) => c.league === lk).sort((x, y) => y.strength - x.strength);
+    const list = Pick.clubsOf(lk);
     const c = CLUB_TEMPLATES.find((x) => x.name === cur);
-    return `<div class="card qm-side"><b class="muted">${label}</b>
-      <div class="row" style="justify-content:center;margin:8px 0">${crestImg(c, 64)}</div>
-      <label class="f">ליגה<select data-ql="${key}">${LEAGUE_KEYS.map((k) => `<option value="${k}" ${k === lk ? 'selected' : ''}>${LEAGUES[k].name}</option>`).join('')}</select></label>
-      <label class="f" style="margin-top:8px">קבוצה<select data-qc="${key}">${list.map((x) => `<option value="${escapeHtml(x.name)}" ${x.name === cur ? 'selected' : ''}>${escapeHtml(x.name)} (${x.strength})</option>`).join('')}</select></label>
-      <div class="row" style="justify-content:center;margin-top:8px">${kitSwatch(c.homeColor, c.homeShorts, 30)}${kitSwatch(c.awayColor, c.awayShorts, 30)}</div></div>`;
+    const sel = `<div class="pk-selects"><select data-ql="${key}" aria-label="ליגה">${LEAGUE_KEYS.map((k) => `<option value="${k}" ${k === lk ? 'selected' : ''}>${LEAGUES[k].name}</option>`).join('')}</select><select data-qc="${key}" aria-label="קבוצה">${list.map((x) => `<option value="${escapeHtml(x.name)}" ${x.name === cur ? 'selected' : ''}>${escapeHtml(x.name)} (${x.strength})</option>`).join('')}</select></div>`;
+    return Pick.pickCardHtml(key, lk, c, label, sel);
   };
   const render = () => {
     q.h = pickClub(q.hl, q.h, null);
     q.a = pickClub(q.al, q.a, q.h);
     shellOf(entry).innerHTML = `
       <div class="row" style="margin-bottom:14px"><button class="btn btn-ghost btn-sm" id="qm-back">→ חזרה</button><h2 style="font-size:24px;font-weight:900">🎮 משחק מהיר</h2></div>
-      <div class="qm-grid">${sideHtml('h', q.hl, q.h, '🏠 קבוצת הבית')}<div class="qm-vs">VS</div>${sideHtml('a', q.al, q.a, '✈️ קבוצת החוץ')}</div>
+      <div class="pk-stage qm-grid">${sideHtml('h', q.hl, q.h, `🏠 קבוצת הבית${q.side === 'home' ? ' • אני' : ''}`)}<div class="qm-vs"><span>VS</span><button class="pk-swap" id="qm-swap" aria-label="החלפת צדדים">⇄</button><span class="pk-mine">${q.side === 'home' ? 'אני בבית' : 'אני בחוץ'}</span></div>${sideHtml('a', q.al, q.a, `✈️ קבוצת החוץ${q.side === 'away' ? ' • אני' : ''}`)}</div>
       <div class="card" style="margin-top:12px"><div class="row" style="flex-wrap:wrap;gap:12px">
         <div><b style="font-size:13px;color:#cbd5e1">אני משחק עם</b><div class="opt-row" style="margin-top:5px"><button class="opt ${q.side === 'home' ? 'on' : ''}" data-side="home">קבוצת הבית</button><button class="opt ${q.side === 'away' ? 'on' : ''}" data-side="away">קבוצת החוץ</button></div></div>
         <label class="f" style="width:auto">רמת קושי<select id="qm-diff">${Object.entries(C.DIFFICULTY).map(([k, d]) => `<option value="${k}" ${settings.difficulty === k ? 'selected' : ''}>${d.label}</option>`).join('')}</select></label>
@@ -538,6 +545,11 @@ function showQuickMatch(pre = {}) {
     $$('[data-ql]', sh).forEach((el) => el.addEventListener('change', () => { q[el.dataset.ql + 'l'] = el.value; q[el.dataset.ql] = null; render(); }));
     $$('[data-qc]', sh).forEach((el) => el.addEventListener('change', () => { q[el.dataset.qc] = el.value; if (q.h === q.a) q[el.dataset.qc === 'h' ? 'a' : 'h'] = null; render(); }));
     $$('[data-side]', sh).forEach((b) => b.addEventListener('click', () => { q.side = b.dataset.side; render(); }));
+    Pick.bindPick(sh, {
+      onLeague: (k, d) => { q[k + 'l'] = Pick.stepLeague(q[k + 'l'], d); q[k] = null; sfx('click'); render(); },
+      onClub: (k, d) => { q[k] = Pick.stepClub(q[k + 'l'], q[k], d, q[k === 'h' ? 'a' : 'h']); sfx('click'); render(); },
+    });
+    $('#qm-swap', sh).onclick = () => { q.side = q.side === 'home' ? 'away' : 'home'; sfx('click'); render(); };
     $('#qm-cer', sh).addEventListener('change', (e) => { q.ceremony = e.target.checked; });
     $('#qm-form', sh).addEventListener('change', (e) => { q.form = e.target.value; });
     $('#qm-style', sh).addEventListener('change', (e) => { q.style = e.target.value; });
