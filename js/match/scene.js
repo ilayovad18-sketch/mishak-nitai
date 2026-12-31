@@ -63,6 +63,19 @@ function netTexture() {
   return t;
 }
 
+// דגל אוהדים: פסים או חצוי בשני צבעים
+function flagTexture(a, b, kind) {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 40;
+  const g = c.getContext('2d');
+  g.fillStyle = a; g.fillRect(0, 0, 64, 40);
+  g.fillStyle = b;
+  if (kind === 0) for (let k = 0; k < 4; k++) g.fillRect(k * 16 + 8, 0, 8, 40);
+  else if (kind === 1) g.fillRect(0, 13, 64, 14);
+  else { g.beginPath(); g.moveTo(0, 0); g.lineTo(64, 40); g.lineTo(64, 28); g.lineTo(18, 0); g.fill(); }
+  const tx = new THREE.CanvasTexture(c); tx.colorSpace = THREE.SRGBColorSpace;
+  return tx;
+}
+
 function ledTexture(text, color) {
   const c = document.createElement('canvas');
   c.width = 1024; c.height = 64;
@@ -205,7 +218,7 @@ export function buildStadium(scene, { quality = 'high', homeColor = '#22c55e', a
       const n = Math.floor(s.len / spacing);
       for (let i = 0; i < n; i++) {
         if (Math.random() < emptyP) continue;
-        fansData.push({ grp, x: -s.len / 2 + i * spacing + (Math.random() - 0.5) * 0.3, y: 1.2 + t * 1.2 + 0.4, z: -t * 2.2 + (Math.random() - 0.5) * 0.4, c: (s.rot === Math.PI / 2 && i > n * 0.25 && i < n * 0.75 && Math.random() < 0.8 ? awayFanCols[Math.floor(Math.random() * awayFanCols.length)] : Math.random() < 0.62 ? homeFanCols[Math.floor(Math.random() * homeFanCols.length)] : fanColors[Math.floor(Math.random() * fanColors.length)]), skin: skinTones[Math.floor(Math.random() * skinTones.length)], ph: Math.random() * 6.28, along: i / n });
+        fansData.push({ grp, x: -s.len / 2 + i * spacing + (Math.random() - 0.5) * 0.3, y: 1.2 + t * 1.2 + 0.4, z: -t * 2.2 + (Math.random() - 0.5) * 0.4, c: (s.rot === Math.PI / 2 && i > n * 0.25 && i < n * 0.75 && Math.random() < 0.8 ? awayFanCols[Math.floor(Math.random() * awayFanCols.length)] : Math.random() < 0.62 ? homeFanCols[Math.floor(Math.random() * homeFanCols.length)] : fanColors[Math.floor(Math.random() * fanColors.length)]), skin: skinTones[Math.floor(Math.random() * skinTones.length)], hs: 0.88 + Math.random() * 0.24, ph: Math.random() * 6.28, along: i / n });
       }
     }
     // גג (באצטדיונים קטנים רק ליציע המרכזי)
@@ -279,14 +292,31 @@ export function buildStadium(scene, { quality = 'high', homeColor = '#22c55e', a
 
   // מגדלי דגלים בקהל
   const banners = [];
-  for (let i = 0; i < (low ? 4 : 10); i++) {
+  for (let i = 0; i < (low ? 10 : 26); i++) {
     const f = fansData[Math.floor(Math.random() * fansData.length)];
     if (!f) break;
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.4, 6, 2), new THREE.MeshStandardMaterial({ color: i % 2 ? homeColor : awayColor, side: THREE.DoubleSide }));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 1.4, 6, 2), new THREE.MeshStandardMaterial({ map: flagTexture(i % 5 === 4 ? awayColor : homeColor, i % 3 === 0 ? '#ffffff' : '#0b1220', i % 3), side: THREE.DoubleSide, roughness: 0.8 }));
     m.position.copy(f.base).add(new THREE.Vector3(0, 1.8, 0));
     m.rotation.y = f.rotY;
     scene.add(m);
     banners.push({ m, ph: Math.random() * 6, base: m.geometry.attributes.position.array.slice() });
+  }
+
+  // טיפו: שלט ענק בצבעי קבוצת הבית ביציע שמאחורי השער
+  if (homeName) {
+    const tc = document.createElement('canvas'); tc.width = 1024; tc.height = 256;
+    const tg = tc.getContext('2d');
+    const stripes = 8;
+    for (let k = 0; k < stripes; k++) { tg.fillStyle = k % 2 ? homeColor : '#ffffff'; tg.fillRect((k * 1024) / stripes, 0, 1024 / stripes + 1, 256); }
+    tg.fillStyle = 'rgba(5,10,20,.55)'; tg.fillRect(0, 70, 1024, 116);
+    tg.font = '900 84px Heebo, Arial, sans-serif'; tg.textAlign = 'center'; tg.textBaseline = 'middle'; tg.fillStyle = '#ffffff';
+    tg.direction = 'rtl'; tg.fillText(`קדימה ${homeName}`, 512, 130);
+    const tt = new THREE.CanvasTexture(tc); tt.colorSpace = THREE.SRGBColorSpace;
+    const end = sides[2];
+    const tifo = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(46, end.len * 0.62), end.tiers * 1.2 * 0.9), new THREE.MeshStandardMaterial({ map: tt, roughness: 0.9 }));
+    tifo.position.set(0, 1.2 + end.tiers * 0.6, -end.tiers * 1.1 + 0.5);
+    tifo.rotation.x = -Math.atan2(1.2, 2.2);
+    end.grp.add(tifo);
   }
 
   let ledTimer = 0, ledCycle = 0;
@@ -300,10 +330,10 @@ export function buildStadium(scene, { quality = 'high', homeColor = '#22c55e', a
       if (dw < 0.05) jump += (0.05 - dw) * 24;
       tmp.position.set(f.base.x, f.base.y + jump, f.base.z);
       tmp.rotation.set(0, f.rotY, 0);
-      tmp.scale.set(1, 1 + jump * 0.3, 1);
+      tmp.scale.set(1, (1 + jump * 0.3) * f.hs, 1);
       tmp.updateMatrix();
       fans.setMatrixAt(i, tmp.matrix);
-      tmp.position.y += 0.58 * (1 + jump * 0.3); tmp.scale.set(1, 1, 1); tmp.updateMatrix();
+      tmp.position.y += 0.58 * (1 + jump * 0.3) * f.hs; tmp.scale.set(1, 1, 1); tmp.updateMatrix();
       heads.setMatrixAt(i, tmp.matrix);
     }
     fans.instanceMatrix.needsUpdate = true;

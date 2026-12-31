@@ -6,7 +6,9 @@ import { crestImg, kitSwatch, portraitSvg, SKIN } from './art.js';
 import { loadSettings, saveSettings, loadCareers, countCareers, deleteCareer, isPersistent } from './storage.js';
 import { openModal, toast, confirmBox } from './ui-kit.js';
 import { mountCareer, renderShell, save, getCareer, showResultModal, afterMatch } from './ui.js';
-import { unlock, setSound, setSpeech, sfx } from './audio.js';
+import { unlock, setSound, setSpeech, sfx, startMenuMusic, stopMenuMusic, menuMusicOn } from './audio.js';
+import { renderHome } from './home.js';
+import { recordMatch, loadProfile, ACHIEVEMENTS } from './profile.js';
 import * as Cloud from './cloud.js';
 
 let settings = loadSettings();
@@ -34,47 +36,174 @@ function applySettings() {
 }
 
 // ===================== מסך בית =====================
+let musicWanted = true;
 function showEntry() {
   $('#app').classList.add('hidden');
   $('#app').innerHTML = '';
   const entry = $('#entry');
   entry.classList.remove('hidden');
-  const saveCount = countCareers();
-  const dev = controlMode();
-  entry.innerHTML = `<div id="entry-bg"></div>
-  <div class="entry-shell">
-    <span class="kicker">מהדורת תלת-ממד מלאה • 6 ליגות אמיתיות • 110 קבוצות • עונת 2026-27</span>
-    <h1 class="title-main">אלוף הכדורגל</h1>
-    <p class="muted" style="margin:0;font-size:16px">נהל מועדון או בנה קריירה של כוכב. משחקים חיים בתלת-ממד עם שדרנות, קהל ואווירת שידור.</p>
-    <div class="quickbar">
-      <div class="seg" role="group" aria-label="סוג מכשיר"><button data-dev="desktop" class="${dev === 'desktop' ? 'on' : ''}">🖥️ מחשב</button><button data-dev="mobile" class="${dev === 'mobile' ? 'on' : ''}">📱 טלפון</button></div>
-      <label class="row" style="gap:6px;font-weight:700;font-size:14px">רמת קושי <select id="q-diff" style="width:auto;min-height:38px;padding:5px 10px">${Object.entries(C.DIFFICULTY).map(([k, d]) => `<option value="${k}" ${settings.difficulty === k ? 'selected' : ''}>${d.label}</option>`).join('')}</select></label>
-      <span class="sp"></span>
-      <button class="btn btn-ghost btn-sm" id="q-settings">⚙️ הגדרות מלאות</button>
-    </div>
-    <div class="entry-cards">
-      <button class="entry-card mgr" data-mode="manager"><span class="ic">👔</span><h2>קריירת מאמן</h2><p>בנה סגל 4-3-3, נהל תקציב, קנה ומכור שחקנים, טפח את האקדמיה ושלח סקאוטים לכל העולם.</p></button>
-      <button class="entry-card ply" data-mode="player"><span class="ic">⚡</span><h2>קריירת שחקן</h2><p>צור כוכב משלך, שמור על הכושר, תילחם על מקום בהרכב וקבל הצעות מקבוצות עילית.</p></button>
-      <button class="entry-card ult" data-mode="ultimate"><span class="ic">📦</span><h2>הקבוצה שלי</h2><p>קבוצה משלך עם שם וצבעים, פתח חבילות של שחקנים אמיתיים, קנה ומכור, ונצח את הליגה.</p></button>
-      <button class="entry-card qm" id="btn-quick"><span class="ic">🎮</span><h2>משחק מהיר</h2><p>בחר כל שתי קבוצות מכל הליגות ושחק מיד, עם טקס פתיחה ושדרנות.</p></button>
-    </div>
-    <div class="load-row"><button class="btn btn-ghost btn-lg" id="btn-load">📂 טען קריירה שמורה <span class="chip ${saveCount ? 'g' : ''}"><bdi class="num">${saveCount}</bdi></span></button></div>
-    ${isPersistent() ? '' : '<p class="banner warn" style="margin-top:12px">⚠️ הדפדפן חוסם שמירה מקומית, ההתקדמות תישמר רק עד שתסגור את הדף.</p>'}
-  </div>`;
-  $$('[data-dev]', entry).forEach((b) => b.addEventListener('click', () => { settings.controlMode = b.dataset.dev; applySettings(); sfx('click'); showEntry(); }));
-  $('#q-diff', entry).addEventListener('change', (e) => { settings.difficulty = e.target.value; applySettings(); });
-  $('#q-settings', entry).addEventListener('click', openSettings);
-  $$('[data-mode]', entry).forEach((b) => b.addEventListener('click', () => { unlock(); sfx('click'); showStudio(b.dataset.mode); }));
-  $('#btn-load', entry).addEventListener('click', showLoad);
-  $('#btn-quick', entry).addEventListener('click', () => { unlock(); sfx('click'); showQuickMatch(); });
+  const saves = countCareers();
+  const latest = saves ? loadCareers().sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0))[0] : null;
+  renderHome(entry, {
+    saves, latestSave: latest, dev: controlMode(), persistent: isPersistent(),
+    diffOptions: Object.entries(C.DIFFICULTY).map(([k, d]) => `<option value="${k}" ${settings.difficulty === k ? 'selected' : ''}>${d.label}</option>`).join(''),
+    musicOn: musicWanted && settings.sound,
+    openModal, refresh: showEntry,
+    setHero: (look) => { heroLook = look; if (backdrop) backdrop.setHero(look); },
+    onDevice: (d) => { settings.controlMode = d; applySettings(); sfx('click'); showEntry(); },
+    onDifficulty: (v) => { settings.difficulty = v; applySettings(); },
+    onMusic: () => { unlock(); musicWanted = !(musicWanted && menuMusicOn()); if (musicWanted) { if (!settings.sound) { settings.sound = true; applySettings(); } startMenuMusic(); } else stopMenuMusic(); showEntry(); },
+    actions: {
+      kickoff: () => { go(); showQuickMatch(); },
+      career: () => { go(); chooseCareer(); },
+      ultimate: () => { go(); showStudio('ultimate'); },
+      tournament: () => { go(); showTournament(); },
+      training: () => { go(); showTraining(); },
+      clubs: () => { go(); comingSoon('משחק עם חבר', 'שני שחקנים על אותו מכשיר, כל אחד עם קבוצה משלו. זה השלב הבא בתוכנית, והוא עוד לא מוכן.'); },
+      online: () => { go(); comingSoon('אונליין', 'משחק מול שחקנים אחרים ברשת צריך שרתי משחק, ואותם עוד לא בנינו. בינתיים אפשר לשחק נגד המחשב בכל המצבים.'); },
+      settings: () => openSettings(),
+      load: () => showLoad(),
+      continue: () => { if (latest) { stopMenuMusic(); openCareer(latest); } },
+      quickWith: (h, a, side, instant) => { go(); if (instant && h && a) startQuick({ h, a, side: side || 'home', ceremony: settings.ceremony !== false }); else showQuickMatch({ h, a, side }); },
+    },
+  });
+  if (musicWanted && settings.sound) { const kick = () => { unlock(); startMenuMusic(); }; window.addEventListener('pointerdown', kick, { once: true }); window.addEventListener('keydown', kick, { once: true }); startMenuMusic(); }
   startBackdrop();
+}
+let heroLook = null;
+function go() { sfx('click'); unlock(); }
+// מסכי משנה (סטודיו, משחק מהיר) נבנים בתוך מעטפת קבועה עם רקע
+function shellOf(entry) {
+  let sh = entry.querySelector('.entry-shell');
+  if (!sh || entry.querySelector('.home')) { entry.innerHTML = '<div id="entry-bg"></div><div class="home-vignette sub"></div><div class="entry-shell"></div>'; sh = entry.querySelector('.entry-shell'); }
+  return sh;
+}
+
+function chooseCareer() {
+  const md = openModal(`<h2>🏆 קריירה</h2><p class="muted" style="text-align:center">איזה מסע מתחילים?</p>
+    <div class="career-pick"><button class="mode-card m-blue" data-c="manager"><svg class="mode-art" viewBox="0 0 300 160" aria-hidden="true"><rect x="96" y="40" width="108" height="80" rx="10" fill="#0b1220" opacity=".55"/><path d="M110 104 l18-24 16 12 22-30 26 18" stroke="#4ade80" stroke-width="6" fill="none" stroke-linecap="round"/></svg><span class="mode-tag">MANAGER</span><span class="mode-txt"><b>קריירת מאמן</b><span>סגל, תקציב, העברות, אקדמיה וסקאוטים</span></span></button>
+    <button class="mode-card m-green" data-c="player"><svg class="mode-art" viewBox="0 0 300 160" aria-hidden="true"><circle cx="150" cy="56" r="20" fill="#f8fafc"/><path d="M118 132 q0-48 32-48 q32 0 32 48 Z" fill="#f8fafc"/><circle cx="214" cy="120" r="14" fill="#fff"/></svg><span class="mode-tag">PLAYER</span><span class="mode-txt"><b>קריירת שחקן</b><span>כוכב משלך, כושר, הרכב והצעות מקבוצות</span></span></button></div>`);
+  md.m.querySelectorAll('[data-c]').forEach((b) => (b.onclick = () => { md.close(); showStudio(b.dataset.c); }));
+}
+
+function comingSoon(title, text) {
+  openModal(`<h2>${escapeHtml(title)}</h2><p style="text-align:center">${escapeHtml(text)}</p><div class="row" style="justify-content:center;gap:10px"><button class="btn btn-primary" data-qm>⚽ משחק מהיר</button><button class="btn btn-ghost" data-close>סגור</button></div>`).m.querySelector('[data-qm]').onclick = function () { this.closest('.modal-wrap').remove(); showQuickMatch(); };
+}
+
+// ===================== מגרש אימונים =====================
+function showTraining() {
+  const mobile = controlMode() === 'mobile';
+  const keys = mobile
+    ? [['ג׳ויסטיק', 'תנועה'], ['כפתור בעיטה', 'החזקה = עוצמה, שחרור = בעיטה'], ['מסירה', 'מסירה קצרה לחבר'], ['עומק', 'מסירת עומק לרץ'], ['כדרור', 'מהלך הטעיה'], ['ספרינט', 'ריצה מהירה']]
+    : [['W A S D / חצים', 'תנועה'], ['Shift', 'ספרינט'], ['רווח', 'החזקה = עוצמה, שחרור = בעיטה'], ['S / X', 'מסירה קצרה'], ['W / C', 'הגבהה או הקפצה מעל השוער'], ['E', 'מהלך כדרור'], ['Q', 'החלפת שחקן'], ['Esc', 'עצירה, חילופים וטקטיקה']];
+  const md = openModal(`<h2>🎯 מגרש אימונים</h2><p class="muted" style="text-align:center">המקשים במשחק. אחרי זה משחק אימון קצר נגד קבוצה חלשה, בלי טקס ובלי לחץ.</p>
+    <div class="keys-grid">${keys.map(([k, v]) => `<div><kbd>${escapeHtml(k)}</kbd><span>${escapeHtml(v)}</span></div>`).join('')}</div>
+    <div class="row" style="justify-content:center;gap:10px;margin-top:12px"><label class="f" style="width:auto">מתאמן עם<select id="tr-club">${CLUB_TEMPLATES.slice().sort((a, b) => b.strength - a.strength).map((c) => `<option value="${escapeHtml(c.name)}" ${(loadProfile().lastTeam || 'מכבי תל אביב') === c.name ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select></label>
+    <button class="btn btn-primary btn-lg" id="tr-go">▶ למשחק אימון</button></div>`);
+  md.m.querySelector('#tr-go').onclick = () => {
+    const h = md.m.querySelector('#tr-club').value;
+    const weak = CLUB_TEMPLATES.slice().sort((a, b) => a.strength - b.strength).find((c) => c.name !== h);
+    md.close();
+    startQuick({ h, a: weak.name, side: 'home', ceremony: false, training: true });
+  };
+}
+
+// ===================== גביע ניתאי: נוקאאוט של 8 קבוצות =====================
+const ROUND_HE = ['רבע הגמר', 'חצי הגמר', 'הגמר'];
+function showTournament() {
+  const st = { lk: 'israel', club: null };
+  const entry = $('#entry');
+  stopBackdrop();
+  const render = () => {
+    const list = CLUB_TEMPLATES.filter((c) => c.league === st.lk).sort((x, y) => y.strength - x.strength);
+    if (!st.club || !list.some((c) => c.name === st.club)) st.club = list[0].name;
+    entry.innerHTML = `<div id="entry-bg"></div><div class="entry-shell" style="max-width:860px">
+      <div class="row" style="margin-bottom:14px"><button class="btn btn-ghost btn-sm" id="tr-back">→ חזרה</button><h2 style="font-size:24px;font-weight:900">🥇 גביע ניתאי</h2></div>
+      <div class="card"><p class="muted" style="margin-top:0">8 קבוצות, רבע גמר, חצי גמר וגמר. המשחקים שלך חיים בתלת-ממד, והשאר מחושבים. בתיקו יש פנדלים.</p>
+      <div class="row" style="gap:12px;flex-wrap:wrap"><label class="f" style="width:auto">ליגה<select id="tr-l">${LEAGUE_KEYS.map((k) => `<option value="${k}" ${st.lk === k ? 'selected' : ''}>${escapeHtml(LEAGUES[k].name)}</option>`).join('')}</select></label>
+      <label class="f" style="width:auto">הקבוצה שלי<select id="tr-c">${list.map((c) => `<option value="${escapeHtml(c.name)}" ${st.club === c.name ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select></label>
+      <span class="sp"></span><button class="btn btn-gold btn-lg" id="tr-start">🏆 התחל את הגביע</button></div></div></div>`;
+    $('#tr-back', entry).onclick = () => showEntry();
+    $('#tr-l', entry).onchange = (e) => { st.lk = e.target.value; st.club = null; render(); };
+    $('#tr-c', entry).onchange = (e) => { st.club = e.target.value; };
+    $('#tr-start', entry).onclick = () => startTournament(st.club);
+  };
+  render();
+}
+function startTournament(myName) {
+  const pool = CLUB_TEMPLATES.filter((c) => c.name !== myName).sort((a, b) => b.strength - a.strength).slice(0, 30);
+  const picks = [];
+  while (picks.length < 7) { const c = pool[Math.floor(Math.random() * pool.length)]; if (!picks.includes(c)) picks.push(c); }
+  const teams = [myName, ...picks.map((c) => c.name)].sort(() => Math.random() - 0.5);
+  const T = { teams, round: 0, bracket: [teams], results: [], my: myName };
+  showBracket(T);
+}
+function cupSim(a, b) {
+  const seed = Math.floor(Math.random() * 1e9);
+  const A = buildClub(CLUB_TEMPLATES.find((c) => c.name === a), seed), B = buildClub(CLUB_TEMPLATES.find((c) => c.name === b), seed + 3);
+  const car = { clubs: { [a]: A, [b]: B }, club: '', mode: 'tour' };
+  const r = C.simScore(car, a, b, Math.random, true);
+  const winner = r.hs > r.as ? a : r.as > r.hs ? b : (r.pens[0] > r.pens[1] ? a : b);
+  return { h: a, a: b, hs: r.hs, as: r.as, pens: r.pens, winner };
+}
+function showBracket(T) {
+  const entry = $('#entry');
+  const cur = T.bracket[T.round];
+  const pairs = []; for (let i = 0; i < cur.length; i += 2) pairs.push([cur[i], cur[i + 1]]);
+  const tpl = (n) => CLUB_TEMPLATES.find((c) => c.name === n);
+  const crest = (n) => { const t = tpl(n); return t ? crestImg({ name: t.name, en: t.en, code: t.code, homeColor: t.homeColor, homeShorts: t.homeShorts, awayColor: t.awayColor }, 30) : ''; };
+  const resFor = (r, i) => (T.results[r] || [])[i];
+  const col = (r) => {
+    const teams = T.bracket[r]; if (!teams) return `<div class="br-col"><h4>${ROUND_HE[r]}</h4><div class="br-empty">?</div></div>`;
+    const ps = []; for (let i = 0; i < teams.length; i += 2) ps.push([teams[i], teams[i + 1]]);
+    return `<div class="br-col"><h4>${ROUND_HE[r]}</h4>${ps.map(([a, b], i) => { const x = resFor(r, i); const line = (n, g) => `<div class="br-team ${x && x.winner === n ? 'win' : x ? 'lose' : ''} ${n === T.my ? 'me' : ''}">${crest(n)}<span>${escapeHtml(n)}</span><b class="num">${x ? g : ''}</b></div>`; return `<div class="br-match">${line(a, x ? (x.h === a ? x.hs : x.as) : '')}${line(b, x ? (x.h === b ? x.hs : x.as) : '')}${x && x.pens ? `<div class="br-pen">פנדלים <bdi class="num">${x.pens[0]}-${x.pens[1]}</bdi></div>` : ''}</div>`; }).join('')}</div>`;
+  };
+  const myPair = pairs.find((p) => p.includes(T.my));
+  const champion = T.champion;
+  entry.innerHTML = `<div id="entry-bg"></div><div class="entry-shell" style="max-width:1000px">
+    <div class="row" style="margin-bottom:12px"><button class="btn btn-ghost btn-sm" id="br-back">→ לבית</button><h2 style="font-size:24px;font-weight:900">🥇 גביע ניתאי</h2></div>
+    <div class="bracket">${[0, 1, 2].map(col).join('')}</div>
+    <div class="card" style="margin-top:14px;text-align:center">${champion ? `<h2>${champion === T.my ? '🏆 זכית בגביע ניתאי!' : `🏆 ${escapeHtml(champion)} זכתה בגביע`}</h2><button class="btn btn-primary" id="br-new">גביע חדש</button>`
+      : myPair ? `<b>${ROUND_HE[T.round]}:</b> ${escapeHtml(myPair[0])} נגד ${escapeHtml(myPair[1])}<div class="row" style="justify-content:center;margin-top:10px"><button class="btn btn-gold btn-lg" id="br-play">▶ שחק את ${ROUND_HE[T.round]}</button></div>`
+      : `<b>הודחת מהגביע.</b><div class="row" style="justify-content:center;margin-top:10px"><button class="btn btn-ghost" id="br-sim">המשך לראות את התוצאות</button></div>`}</div></div>`;
+  $('#br-back', entry).onclick = () => showEntry();
+  const nb = $('#br-new', entry); if (nb) nb.onclick = () => showTournament();
+  const finishRound = (myRes) => {
+    const res = pairs.map(([a, b]) => (myRes && (a === T.my || b === T.my) ? myRes : cupSim(a, b)));
+    T.results[T.round] = res;
+    const next = res.map((r) => r.winner);
+    if (next.length === 1) T.champion = next[0]; else { T.bracket[T.round + 1] = next; T.round++; }
+    showBracket(T);
+  };
+  const sb = $('#br-sim', entry); if (sb) sb.onclick = () => finishRound(null);
+  const pb = $('#br-play', entry); if (pb) pb.onclick = () => {
+    const opp = myPair[0] === T.my ? myPair[1] : myPair[0];
+    const home = myPair[0] === T.my;
+    startQuick({ h: home ? T.my : opp, a: home ? opp : T.my, side: home ? 'home' : 'away', ceremony: T.round === 2 && settings.ceremony !== false, cup: { round: T.round, label: `גביע ניתאי • ${ROUND_HE[T.round]}` } }, (res) => {
+      const hs = home ? res.my : res.op, as = home ? res.op : res.my;
+      let pens = null, winner;
+      if (res.pens) { pens = res.pens; winner = (home ? res.pens[0] > res.pens[1] : res.pens[1] > res.pens[0]) ? (home ? T.my : opp) : (home ? opp : T.my); }
+      else winner = res.my > res.op ? T.my : opp;
+      if (res.aborted) { showBracket(T); return; }
+      const won = winner === T.my;
+      const award = recordMatch({ my: res.my, op: res.op, hs, as, homeName: myPair[0], awayName: myPair[1], mineName: T.my, kind: 'cup', cupRound: T.round, cupWon: won && T.round === 2, myStrength: 0, oppStrength: 0, league: (CLUB_TEMPLATES.find((c) => c.name === T.my) || {}).league });
+      toastAward(award);
+      finishRound({ h: myPair[0], a: myPair[1], hs, as, pens, winner });
+    });
+  };
+}
+function toastAward(a) {
+  if (!a) return;
+  toast(`+${a.xp} נקודות • +${a.coins} 🪙${a.levelUp ? ` • עלית לרמה ${a.levelUp}!` : ''}`, 'ok');
+  if (a.daily) setTimeout(() => toast(`🎯 השלמת את האתגר היומי! +${a.daily.reward} 🪙`, 'ok'), 900);
+  a.achievements.forEach((id, i) => setTimeout(() => toast(`🏅 הישג חדש: ${ACHIEVEMENTS[id].name}`, 'ok'), 1700 + i * 800));
 }
 
 let backdropTimer = 0;
 function startBackdrop() {
   // הרקע התלת-ממדי נטען רק אחרי שהמסך כבר מוצג, וכך מסך הבית עולה מיד. בטלפון ובהפחתת תנועה נשאר רקע קל.
   clearTimeout(backdropTimer);
-  if (controlMode() === 'mobile' || settings.reduceMotion || settings.quality === 'low') return;
+  if (settings.reduceMotion || settings.quality === 'low') return;
   const go = () => { backdropTimer = 0; loadBackdrop(); };
   backdropTimer = setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(go, { timeout: 1500 }) : go()), 700);
 }
@@ -84,7 +213,9 @@ async function loadBackdrop() {
   try {
     if (!backdrop) {
       const mod = await import('./match/backdrop.js');
-      backdrop = mod.createBackdrop(settings);
+      backdrop = mod.createBackdrop({ ...settings, controlMode: controlMode() });
+      if (heroLook) backdrop.setHero(heroLook);
+      window.__fcBackdrop = backdrop;
     }
     if (!$('#entry-bg')) return;
     backdrop.attach($('#entry-bg'));
@@ -145,7 +276,7 @@ function showStudio(mode) {
     const preview = { skin: st.skin, hair: st.hair, hairColor: '#1c1917', name: '__preview__' };
     const club = st.ultimate ? { name: st.clubName, code: st.clubCode, homeColor: st.home, homeShorts: st.homeShorts, awayColor: st.away, awayShorts: st.awayShorts } : CLUB_TEMPLATES.find((c) => c.name === st.club);
     const weakest = clubs.slice().sort((a, b) => a.strength - b.strength)[0];
-    entry.querySelector('.entry-shell').innerHTML = `
+    shellOf(entry).innerHTML = `
       <div class="row" style="margin-bottom:14px"><button class="btn btn-ghost btn-sm" id="st-back">→ חזרה</button><h2 style="font-size:24px;font-weight:900">${st.ultimate ? '📦 בונים את הקבוצה שלך' : mode === 'manager' ? '👔 סטודיו קריירת מאמן' : '⚡ סטודיו קריירת שחקן'}</h2></div>
       <div class="studio">
         <div class="grid" style="gap:12px">
@@ -200,8 +331,10 @@ function showStudio(mode) {
 }
 
 // ===================== משחק מהיר =====================
-function showQuickMatch() {
-  const q = { hl: 'israel', h: null, al: 'premier', a: null, side: 'home', ceremony: settings.ceremony !== false };
+function showQuickMatch(pre = {}) {
+  stopBackdrop();
+  const tH = pre.h && CLUB_TEMPLATES.find((c) => c.name === pre.h), tA = pre.a && CLUB_TEMPLATES.find((c) => c.name === pre.a);
+  const q = { hl: tH ? tH.league : 'israel', h: tH ? tH.name : null, al: tA ? tA.league : 'premier', a: tA ? tA.name : null, side: pre.side || 'home', ceremony: settings.ceremony !== false };
   const entry = $('#entry');
   const pickClub = (lk, cur, avoid) => {
     const list = CLUB_TEMPLATES.filter((c) => c.league === lk).sort((x, y) => y.strength - x.strength);
@@ -219,7 +352,7 @@ function showQuickMatch() {
   const render = () => {
     q.h = pickClub(q.hl, q.h, null);
     q.a = pickClub(q.al, q.a, q.h);
-    entry.querySelector('.entry-shell').innerHTML = `
+    shellOf(entry).innerHTML = `
       <div class="row" style="margin-bottom:14px"><button class="btn btn-ghost btn-sm" id="qm-back">→ חזרה</button><h2 style="font-size:24px;font-weight:900">🎮 משחק מהיר</h2></div>
       <div class="qm-grid">${sideHtml('h', q.hl, q.h, '🏠 קבוצת הבית')}<div class="qm-vs">VS</div>${sideHtml('a', q.al, q.a, '✈️ קבוצת החוץ')}</div>
       <div class="card" style="margin-top:12px"><div class="row" style="flex-wrap:wrap;gap:12px">
@@ -249,7 +382,7 @@ function showQuickMatch() {
   render();
 }
 
-function startQuick(q) {
+function startQuick(q, after = null) {
   const seed = Math.floor(Math.random() * 1e9);
   const H = buildClub(CLUB_TEMPLATES.find((c) => c.name === q.h), seed);
   const A = buildClub(CLUB_TEMPLATES.find((c) => c.name === q.a), seed + 7);
@@ -258,14 +391,16 @@ function startQuick(q) {
   const st = STYLES[q.style || 'balanced']; mine.tactics = { style: q.style || 'balanced', pressure: st.pressure, line: st.line };
   if (q.stad) { const t = CLUB_TEMPLATES.find((c) => c.name === q.stad); if (t) { H.stadium = t.stadium; H.capacity = t.capacity; } }
   const qc = { id: 'quick', quick: true, mode: 'manager', name: 'אני', clubs: { [H.name]: H, [A.name]: A }, club: mine.name, league: mine.league, difficulty: settings.difficulty, commentary: settings.commentary, selectedKit: q.kit === 'away' ? 'away' : 'home', opponentKit: 'auto', look: { skin: 'tan', hair: 'short', boots: '#22c55e' } };
-  const fx = { opponent: opp.name, home: q.side === 'home', comp: 'friendly', compLabel: 'משחק ידידות', day: 1 };
-  playQuick(qc, fx, q);
+  if (q.training) opp.players.forEach((p) => { p.ovr = Math.max(40, p.ovr - 12); p.stats = p.stats.map((x) => Math.max(30, x - 12)); });
+  const fx = { opponent: opp.name, home: q.side === 'home', comp: 'friendly', compLabel: q.cup ? q.cup.label : q.training ? 'משחק אימון' : 'משחק ידידות', day: 1, knockout: !!q.cup };
+  playQuick(qc, fx, q, after);
 }
 
-async function playQuick(qc, fx, q) {
+async function playQuick(qc, fx, q, after = null) {
   if (matchRunning) return;
   matchRunning = true;
   stopBackdrop();
+  stopMenuMusic();
   const root = document.createElement('div');
   root.id = 'match-root';
   root.innerHTML = '<div class="loading">⚽ טוען את האצטדיון...</div>';
@@ -281,8 +416,11 @@ async function playQuick(qc, fx, q) {
         root.remove();
         document.body.style.overflow = '';
         matchRunning = false;
+        if (after) { after(res); return; }
         startBackdrop();
         if (res.aborted) { toast('יצאת מהמשחק'); return; }
+        { const mine = qc.clubs[qc.club], op = qc.clubs[fx.opponent];
+          toastAward(recordMatch({ my: res.my, op: res.op, hs: fx.home ? res.my : res.op, as: fx.home ? res.op : res.my, homeName: fx.home ? qc.club : fx.opponent, awayName: fx.home ? fx.opponent : qc.club, mineName: qc.club, kind: q.training ? 'training' : 'quick', league: mine.league, myStrength: mine.strength, oppStrength: op.strength })); }
         const hs = fx.home ? res.my : res.op, as = fx.home ? res.op : res.my;
         const homeName = fx.home ? qc.club : fx.opponent, awayName = fx.home ? fx.opponent : qc.club;
         const verdict = res.my > res.op ? '🏆 ניצחת!' : res.my === res.op ? '🤝 תיקו' : '😔 הפסד';
@@ -299,6 +437,7 @@ async function playQuick(qc, fx, q) {
 
 // ===================== קריירה =====================
 function openCareer(career) {
+  stopMenuMusic();
   // תיקון קריירות ישנות
   if (!career.look) career.look = { skin: 'tan', hair: 'short', boots: '#22c55e' };
   if (!career.news) career.news = [];
@@ -357,6 +496,7 @@ async function playMatch(fx) {
         renderShell();
         let pensText = '';
         if (res.pens) { const mp = fx.home ? res.pens[0] : res.pens[1], op = fx.home ? res.pens[1] : res.pens[0]; pensText = `${mp > op ? 'ניצחון' : 'הפסד'} בפנדלים ${mp}-${op}`; }
+        try { const mc = career.clubs[career.club], oc = career.clubs[fx.opponent]; recordMatch({ my: res.my, op: res.op, hs: fx.home ? res.my : res.op, as: fx.home ? res.op : res.my, homeName: fx.home ? career.club : fx.opponent, awayName: fx.home ? fx.opponent : career.club, mineName: career.club, kind: 'career', league: mc.league, myStrength: mc.strength, oppStrength: oc ? oc.strength : 0 }); } catch (e) { /* ignore */ }
         showResultModal(trial ? { ...fx, opponent: res.oppName || fx.opponent } : fx, res.my, res.op, out, pensText);
         afterMatch(out);
       },

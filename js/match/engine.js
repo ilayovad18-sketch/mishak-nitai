@@ -763,7 +763,7 @@ class Game {
       const m = this.models[p.id];
       this.tempEmote(m, my === op ? 'hands-hips' : (p.team === 0) === won ? 'clap' : 'headInHands', 999);
     }
-    this.knockout = this.fixture.comp === 'ucl' || this.fixture.comp === 'cwc';
+    this.knockout = this.fixture.comp === 'ucl' || this.fixture.comp === 'cwc' || !!this.fixture.knockout;
     this.pens = null;
     if (this.knockout && my === op && !this.trial) this.runShootout();
   }

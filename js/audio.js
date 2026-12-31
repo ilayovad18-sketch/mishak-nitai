@@ -206,3 +206,36 @@ export function stopAnthem() {
   for (const n of anthemNodes) { try { n.gain.setTargetAtTime(0, ctx.currentTime, 0.15); setTimeout(() => n.disconnect(), 800); } catch (e) { /* ignore */ } }
   anthemNodes = [];
 }
+
+// מוזיקת רקע למסך הבית: לופ ספורטיבי מקורי (אקורדים, בס ותוף), שקט ונעים
+let menuTimer = 0, menuGain = null, menuStep = 0;
+const MENU_CHORDS = [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62]]; // Am F C G
+const midi = (n) => 440 * Math.pow(2, (n - 69) / 12);
+export function startMenuMusic() {
+  if (!ctx || !enabled || menuTimer) return;
+  menuGain = ctx.createGain(); menuGain.gain.value = 0.0001; menuGain.connect(master);
+  menuGain.gain.exponentialRampToValueAtTime(0.16, ctx.currentTime + 2);
+  const beat = 0.5; // 120 BPM
+  let next = ctx.currentTime + 0.1;
+  const tick = () => {
+    if (!menuGain) return;
+    while (next < ctx.currentTime + 0.6) {
+      const bar = Math.floor(menuStep / 8) % 4, s = menuStep % 8, t = next;
+      const ch = MENU_CHORDS[bar];
+      if (s === 0) for (const n of ch) { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sawtooth'; o.frequency.value = midi(n); const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900; o.connect(f); f.connect(g); g.connect(menuGain); env(g, t, 0.4, 0.07, beat * 7.2); o.start(t); o.stop(t + beat * 8); }
+      if (s % 2 === 0) { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'triangle'; o.frequency.value = midi(ch[0] - 24 + (s === 6 ? 7 : 0)); o.connect(g); g.connect(menuGain); env(g, t, 0.01, 0.5, beat * 0.9); o.start(t); o.stop(t + beat); }
+      if (s % 4 === 0) { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.12); o.connect(g); g.connect(menuGain); env(g, t, 0.005, 0.9, 0.16); o.start(t); o.stop(t + 0.2); }
+      if (s % 2 === 1) { const n = ctx.createBufferSource(); n.buffer = noiseBuffer(0.06); const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 7000; const g = ctx.createGain(); n.connect(f); f.connect(g); g.connect(menuGain); env(g, t, 0.002, 0.12, 0.04); n.start(t); }
+      if (s === 3 || s === 5) { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'square'; o.frequency.value = midi(ch[(s + bar) % 3] + 12); const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 2200; o.connect(f); f.connect(g); g.connect(menuGain); env(g, t, 0.01, 0.05, 0.3); o.start(t); o.stop(t + 0.35); }
+      menuStep++; next += beat / 2;
+    }
+  };
+  tick();
+  menuTimer = setInterval(tick, 200);
+}
+export function stopMenuMusic() {
+  clearInterval(menuTimer); menuTimer = 0;
+  if (menuGain && ctx) { const g = menuGain; g.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.3); setTimeout(() => { try { g.disconnect(); } catch (e) { /* ignore */ } }, 1500); }
+  menuGain = null;
+}
+export function menuMusicOn() { return !!menuTimer; }

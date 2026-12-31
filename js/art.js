@@ -1,6 +1,6 @@
 // גרפיקה מקורית: סמלי מועדונים ב-SVG, פורטרטים מצוירים ודוגמיות מדים.
 import { escapeHtml, hashStr, isLight } from './util.js';
-import { KEYS, cacheGet, cacheSet, loadPhotos } from './storage.js';
+import { loadPhotos } from './storage.js';
 
 export const SKIN = { light: '#f1c9a5', tan: '#d9a77a', med: '#b98258', dark: '#6b4428' };
 
@@ -56,29 +56,62 @@ ${ringBg}<path d="${inner}" fill="${a}"/><g clip-path="url(#${id})">${deco}</g><
 }
 
 // מטמון סמלים כ-data URL (גיבוי פנימי, עובד ללא רשת)
+// סמל כ-data URL (לשימושים שצריכים תמונה). חייב xmlns, אחרת הדפדפן לא מצייר אותו.
 export function crestUrl(club) {
-  const cached = cacheGet(KEYS.logos, club.name);
-  if (cached && cached.startsWith('data:image/svg')) return cached;
-  const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(crestSvg(club, 100));
-  try { cacheSet(KEYS.logos, club.name, url); } catch (e) { /* ignore */ }
-  return url;
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(crestSvg(club, 100).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" '));
 }
 
+// הסמל מוטבע ישירות בדף, עם מזהים ייחודיים לכל מופע
+let crestSeq = 0;
+const crestCache = new Map();
 export function crestImg(club, size = 40) {
-  return `<img class="crest" width="${size}" height="${size}" alt="" src="${crestUrl(club)}">`;
+  const key = (club.en || club.name) + '|' + club.homeColor + '|' + club.homeShorts + '|' + club.code;
+  let svg = crestCache.get(key);
+  if (!svg) { svg = crestSvg(club, 100); crestCache.set(key, svg); }
+  const n = ++crestSeq;
+  return svg.replace(/\b(cr\d+)/g, `$1x${n}`).replace('width="100" height="100"', `width="${size}" height="${size}"`);
 }
 
+// פורטרט מצויר עם הצללות: צוואר, אוזניים, עיניים עם לובן ואישון, גבות, אף, שפתיים וצווארון בצבעי הקבוצה
+const SKIN_SHADE = { light: ['#f6d3b3', '#d9a988', '#b98466'], tan: ['#e2b48a', '#c08a5f', '#9a6a44'], med: ['#c48b5e', '#9c6a42', '#74492b'], dark: ['#7a4e2e', '#5b371f', '#3d2414'] };
+let portraitSeq = 0;
 export function portraitSvg(p, shirt = '#1d4ed8') {
-  const skin = SKIN[p.skin] || SKIN.tan;
+  const [sk, skd, skdd] = SKIN_SHADE[p.skin] || SKIN_SHADE.tan;
   const hc = p.hairColor || '#1c1917';
-  let hair = '';
-  if (p.hair === 'short') hair = `<path d="M30 40 Q30 18 50 17 Q70 18 70 40 Q66 30 50 29 Q34 30 30 40 Z" fill="${hc}"/>`;
-  else if (p.hair === 'spikes') hair = `<path d="M30 40 L32 22 L38 28 L42 14 L48 25 L53 12 L57 25 L63 15 L65 28 L70 22 L70 40 Q62 30 50 30 Q38 30 30 40 Z" fill="${hc}"/>`;
-  else if (p.hair === 'afro') hair = `<circle cx="50" cy="30" r="23" fill="${hc}"/><circle cx="33" cy="38" r="9" fill="${hc}"/><circle cx="67" cy="38" r="9" fill="${hc}"/>`;
-  else if (p.hair === 'long') hair = `<path d="M29 58 Q26 18 50 16 Q74 18 71 58 Q68 40 66 32 Q50 27 34 32 Q32 40 29 58 Z" fill="${hc}"/>`;
-  else if (p.hair === 'bun') hair = `<circle cx="50" cy="14" r="7" fill="${hc}"/><path d="M30 40 Q30 18 50 17 Q70 18 70 40 Q66 30 50 29 Q34 30 30 40 Z" fill="${hc}"/>`;
-  else hair = `<path d="M31 38 Q31 20 50 19 Q69 20 69 38 Q60 32 50 32 Q40 32 31 38 Z" fill="${hc}" opacity=".35"/>`;
-  return `<svg viewBox="0 0 100 100" class="portrait" aria-hidden="true"><path d="M14 100 Q16 74 36 68 L64 68 Q84 74 86 100 Z" fill="${shirt}"/><path d="M42 66 L50 76 L58 66" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="3"/><rect x="43" y="56" width="14" height="14" rx="5" fill="${skin}"/>${p.hair === 'afro' ? hair : ''}<ellipse cx="50" cy="42" rx="19" ry="22" fill="${skin}"/><ellipse cx="31" cy="44" rx="3.5" ry="5" fill="${skin}"/><ellipse cx="69" cy="44" rx="3.5" ry="5" fill="${skin}"/>${p.hair !== 'afro' ? hair : ''}<ellipse cx="42.5" cy="44" rx="2.4" ry="2.8" fill="#1e293b"/><ellipse cx="57.5" cy="44" rx="2.4" ry="2.8" fill="#1e293b"/><path d="M38 38 Q42.5 36 47 38 M53 38 Q57.5 36 62 38" stroke="${hc}" stroke-width="2.2" fill="none" stroke-linecap="round"/><path d="M50 46 Q48.5 52 50.5 53" stroke="#0003" stroke-width="2" fill="none"/><path d="M43.5 57 Q50 61.5 56.5 57" stroke="#7f1d1d" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg>`;
+  const id = 'pt' + (++portraitSeq);
+  const h = hashStr(p.name || 'x') >>> 0;
+  const jaw = 0.94 + ((h >>> 3) % 9) / 100; // רוחב לסת
+  const eyeY = 45 + ((h >>> 6) % 3) * 0.6;
+  const brow = ((h >>> 8) % 3) - 1; // זווית גבה
+  const collar = isLight(shirt) ? '#0f172a' : '#f8fafc';
+  let back = '', front = '';
+  if (p.hair === 'short') front = `<path d="M30.5 41 Q29 17 50 15.5 Q71 17 69.5 41 Q68 31 61 28 Q52 25 43 27.5 Q34 30 30.5 41 Z" fill="url(#${id}h)"/>`;
+  else if (p.hair === 'spikes') front = `<path d="M30.5 41 L31 25 L36 28 L38 17 L44 24 L48 13 L53 22 L58 14 L61 24 L66 19 L69.5 41 Q64 30 50 29 Q37 30 30.5 41 Z" fill="url(#${id}h)"/>`;
+  else if (p.hair === 'afro') { back = `<ellipse cx="50" cy="30" rx="26" ry="22" fill="url(#${id}h)"/>`; front = `<path d="M29 40 Q28 18 50 16 Q72 18 71 40 Q66 28 50 27 Q34 28 29 40 Z" fill="url(#${id}h)"/>`; }
+  else if (p.hair === 'long') { back = `<path d="M27 66 Q22 18 50 14 Q78 18 73 66 Q70 50 69 42 L31 42 Q30 50 27 66 Z" fill="url(#${id}h)"/>`; front = `<path d="M30.5 42 Q30 17 50 15.5 Q70 17 69.5 42 Q64 27 50 26 Q36 27 30.5 42 Z" fill="url(#${id}h)"/>`; }
+  else if (p.hair === 'bun') { back = `<circle cx="50" cy="12.5" r="7.5" fill="url(#${id}h)"/>`; front = `<path d="M30.5 41 Q29 17 50 15.5 Q71 17 69.5 41 Q66 28 50 26.5 Q34 28 30.5 41 Z" fill="url(#${id}h)"/>`; }
+  else front = `<path d="M31 39 Q31 18 50 17 Q69 18 69 39 Q62 29 50 29 Q38 29 31 39 Z" fill="${hc}" opacity=".32"/>`;
+  const beard = p.beard === 'full' || (p.beard == null && (h >>> 11) % 4 === 0)
+    ? `<path d="M33 50 Q34 66 50 70.5 Q66 66 67 50 Q64 60 57 62.5 Q50 64.5 43 62.5 Q36 60 33 50 Z" fill="${hc}" opacity=".55"/>` : '';
+  return `<svg viewBox="0 0 100 100" class="portrait" aria-hidden="true"><defs>
+<radialGradient id="${id}s" cx="45%" cy="38%" r="65%"><stop offset="0" stop-color="${sk}"/><stop offset=".72" stop-color="${skd}"/><stop offset="1" stop-color="${skdd}"/></radialGradient>
+<linearGradient id="${id}h" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${hc}" stop-opacity=".85"/><stop offset=".5" stop-color="${hc}"/><stop offset="1" stop-color="#000" stop-opacity=".9"/></linearGradient>
+<linearGradient id="${id}c" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${shirt}"/><stop offset="1" stop-color="#000" stop-opacity=".55"/></linearGradient></defs>
+<path d="M8 100 Q10 76 34 70 L66 70 Q90 76 92 100 Z" fill="${shirt}"/><path d="M8 100 Q10 76 34 70 L66 70 Q90 76 92 100 Z" fill="url(#${id}c)" opacity=".55"/>
+<path d="M40 70 Q50 80 60 70" fill="none" stroke="${collar}" stroke-width="3.2" stroke-linecap="round"/>
+<path d="M42 56 L42 70 Q50 76 58 70 L58 56 Z" fill="${skd}"/><path d="M42 64 Q50 69 58 64 L58 70 Q50 75 42 70 Z" fill="${skdd}" opacity=".5"/>
+${back}
+<ellipse cx="30.5" cy="46" rx="3.8" ry="6" fill="${skd}"/><ellipse cx="69.5" cy="46" rx="3.8" ry="6" fill="${skd}"/>
+<path d="M31 42 Q31 21 50 20 Q69 21 69 42 Q69 ${56 * jaw} ${50 + 14 * jaw} ${61 * jaw + 3} Q50 ${67 + 2 * jaw} ${50 - 14 * jaw} ${61 * jaw + 3} Q31 ${56 * jaw} 31 42 Z" fill="url(#${id}s)"/>
+${beard}
+<path d="M37 ${eyeY - 5 + brow} Q42.5 ${eyeY - 8} 47 ${eyeY - 5}" stroke="${hc}" stroke-width="2.4" fill="none" stroke-linecap="round"/><path d="M53 ${eyeY - 5} Q57.5 ${eyeY - 8} 63 ${eyeY - 5 + brow}" stroke="${hc}" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+<ellipse cx="42.5" cy="${eyeY}" rx="3.6" ry="2.2" fill="#f8fafc"/><ellipse cx="57.5" cy="${eyeY}" rx="3.6" ry="2.2" fill="#f8fafc"/>
+<circle cx="43" cy="${eyeY}" r="1.7" fill="#2b1d12"/><circle cx="58" cy="${eyeY}" r="1.7" fill="#2b1d12"/><circle cx="43.5" cy="${eyeY - 0.6}" r=".5" fill="#fff"/><circle cx="58.5" cy="${eyeY - 0.6}" r=".5" fill="#fff"/>
+<path d="M38.8 ${eyeY - 1.6} Q42.5 ${eyeY - 3.4} 46.2 ${eyeY - 1.6} M53.8 ${eyeY - 1.6} Q57.5 ${eyeY - 3.4} 61.2 ${eyeY - 1.6}" stroke="#1f1308" stroke-width="1" fill="none"/>
+<path d="M50 ${eyeY + 1} Q48.4 ${eyeY + 8} 47 ${eyeY + 10} Q50 ${eyeY + 11.6} 53 ${eyeY + 10}" stroke="${skdd}" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+<path d="M44 ${eyeY + 15} Q50 ${eyeY + 17.6} 56 ${eyeY + 15} Q50 ${eyeY + 19.6} 44 ${eyeY + 15} Z" fill="#8a3b33" opacity=".85"/>
+<path d="M36 ${eyeY + 6} Q38 ${eyeY + 10} 40 ${eyeY + 6}" stroke="#000" stroke-opacity=".06" stroke-width="3" fill="none"/>
+${front}</svg>`;
 }
 
 export function portraitHtml(p, shirt) {

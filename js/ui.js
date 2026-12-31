@@ -217,7 +217,8 @@ function fut(p, club, { slotIdx = null, bench = false } = {}) {
   const kitShirt = career.selectedKit === 'away' ? club.awayColor : club.homeColor;
   return `<div class="fut ${tier} ${lineupSel && lineupSel.id === p.id ? 'sel' : ''}" data-pid="${p.id}" ${slotIdx != null ? `data-slot="${slotIdx}"` : ''} title="${escapeHtml(p.name)} • ${escapeHtml(TIER_HE[tier])}">
     ${p.isUser ? '<span class="badge-u">אתה</span>' : ''}
-    <div class="top"><div><div class="ovr">${p.ovr}</div><div class="pos">${p.pos}</div></div></div>
+    <div class="top"><div><div class="ovr">${p.ovr}</div><div class="pos">${p.pos}</div><div class="nat" title="${escapeHtml(NATIONS[p.nation] || p.nation || '')}">${escapeHtml(p.nation || '')}</div><div class="cr">${crestImg(club, 18)}</div></div></div>
+    <div class="stars" aria-label="${stars} כוכבים">${'★'.repeat(stars)}</div>
     <div class="face">${portraitHtml(p, kitShirt)}</div>
     <button class="cam" data-cam="${p.id}" aria-label="העלאת תמונת פנים">📷</button>
     ${p.styles && p.styles.length ? `<div class="pstyle">${p.styles.map((s) => `<span title="${escapeHtml(PLAYSTYLES[s]?.name || '')}">${PLAYSTYLES[s]?.icon || ''}</span>`).join('')}</div>` : ''}
