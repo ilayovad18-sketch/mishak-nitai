@@ -1407,3 +1407,10 @@ img, svg, canvas, video { max-width: 100%; }
 /* מסך פתיחה ארוך (למשל הבית בטלפון): מתחיל מלמעלה ונגלל, במקום שהחלק העליון ייחתך */
 #entry { place-items: start center; }
 #entry > * { margin-block: auto; }
+.tn-btn.coins { white-space: nowrap; flex: none; }
+@media (max-width: 520px) {
+  .topnav { gap: 6px; padding: 6px 8px; }
+  .tn-btn { padding: 4px 8px; }
+  .tn-btn.icon { width: 38px; }
+  .hero { padding-top: 16vh !important; }
+}

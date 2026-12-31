@@ -24,7 +24,7 @@ function clubOf(t) { if (!clubCache.has(t.name)) clubCache.set(t.name, buildClub
 // השחקנים הטובים ביותר בכל הליגות
 function topPlayers(n = 6) {
   const all = [];
-  for (const t of CLUB_TEMPLATES) for (const p of t.squad) all.push({ t, p });
+  for (const t of CLUB_TEMPLATES) if (!t.icons) for (const p of t.squad) all.push({ t, p });
   all.sort((x, y) => y.p.ovr - x.p.ovr);
   const out = [], seen = new Set();
   for (const { t, p } of all) {
