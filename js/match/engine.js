@@ -818,7 +818,7 @@ class Game {
     if (this.destroyed) return;
     requestAnimationFrame(this.loop);
     let dt = (now - this.last) / 1000; this.last = now;
-    if (dt > 0.05) dt = 0.05;
+    if (dt > 0.05) dt = 0.05; else if (!(dt >= 0)) dt = 0;
     if (this.paused) { this.render(0); return; }
     this.t += dt; this.phaseT += dt;
     this.readInput();

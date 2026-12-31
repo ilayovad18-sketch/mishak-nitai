@@ -601,11 +601,7 @@ async function playQuick(qc, fx, q, after = null) {
   matchRunning = true;
   stopBackdrop();
   stopMenuMusic();
-  const root = document.createElement('div');
-  root.id = 'match-root';
-  root.innerHTML = '<div class="loading">⚽ טוען את האצטדיון...</div>';
-  document.body.appendChild(root);
-  document.body.style.overflow = 'hidden';
+  const root = openMatchRoot();
   try {
     const mod = await import('./match/engine.js');
     const kits = C.resolveKits(qc, fx);
@@ -632,7 +628,7 @@ async function playQuick(qc, fx, q, after = null) {
       },
     });
   } catch (e) {
-    root.remove(); document.body.style.overflow = ''; matchRunning = false; if (musicWanted && settings.sound) startMenuMusic();
+    root.remove(); document.body.style.overflow = ''; document.body.classList.remove('in-match'); matchRunning = false; if (musicWanted && settings.sound) startMenuMusic();
     toast('לא הצלחתי לטעון את המשחק', 'err');
   }
 }
@@ -654,15 +650,27 @@ function openCareer(career) {
 }
 
 let matchRunning = false;
+// מסך המשחק תמיד עולה מעל כל התפריטים, וכל חלון שנשאר פתוח נסגר
+function openMatchRoot() {
+  document.querySelectorAll('.modal-wrap, #pack-walkout-overlay').forEach((el) => el.remove());
+  const old = document.getElementById('match-root'); if (old) old.remove();
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  const root = document.createElement('div');
+  root.id = 'match-root';
+  root.tabIndex = -1;
+  root.innerHTML = '<div class="loading">⚽ טוען את האצטדיון...</div>';
+  document.body.appendChild(root);
+  document.body.style.overflow = 'hidden';
+  document.body.classList.add('in-match');
+  document.documentElement.scrollTop = 0;
+  try { root.focus({ preventScroll: true }); } catch (e) { /* ignore */ }
+  return root;
+}
 async function playMatch(fx) {
   if (matchRunning) return;
   matchRunning = true;
   const career = getCareer();
-  const root = document.createElement('div');
-  root.id = 'match-root';
-  root.innerHTML = '<div class="loading">⚽ טוען את האצטדיון...</div>';
-  document.body.appendChild(root);
-  document.body.style.overflow = 'hidden';
+  const root = openMatchRoot();
   try {
     const mod = await import('./match/engine.js');
     const kits = C.resolveKits(career, fx);
@@ -707,7 +715,7 @@ async function playMatch(fx) {
     });
   } catch (e) {
     console.error(e);
-    root.remove(); document.body.style.overflow = ''; matchRunning = false; if (musicWanted && settings.sound) startMenuMusic();
+    root.remove(); document.body.style.overflow = ''; document.body.classList.remove('in-match'); matchRunning = false; if (musicWanted && settings.sound) startMenuMusic();
     toast('לא הצלחתי לטעון את המשחק התלת-ממדי במכשיר הזה. אפשר לדלג בסימולציה.', 'err');
   }
 }

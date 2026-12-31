@@ -362,7 +362,7 @@ main#view { max-width: 1280px; margin: 0 auto; padding: 18px 18px calc(40px + va
 .obj.done i { background: #22c55e; color: #041309; }
 
 /* ---- מסך המשחק התלת-ממדי ---- */
-#match-root { position: fixed; inset: 0; z-index: 800; background: #0b1628; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+#match-root { position: fixed; inset: 0; z-index: 1100; outline: none; background: #0b1628; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
 #match-root canvas.gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .hud { position: absolute; inset: 0; pointer-events: none; }
 .hud > * { pointer-events: auto; }
@@ -1321,3 +1321,6 @@ body.in-match .mute-fab { display: none; }
 .celebrate-bar { z-index: 9; }
 .mode-mobile .celebrate-bar { bottom: auto; top: calc(56px + var(--sat)); max-width: 96vw; flex-wrap: wrap; justify-content: center; }
 .mode-mobile .celebrate-bar .btn { min-height: 40px; font-size: 13px; }
+
+/* בזמן משחק התפריטים שמאחור מוסתרים, כדי שמסך המשחק יופיע מיד */
+body.in-match #entry, body.in-match #app { visibility: hidden; }
