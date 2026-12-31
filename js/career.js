@@ -54,6 +54,41 @@ function roundRobin(teams, r) {
   return rounds.concat(rounds.map((m) => m.map(([a, b]) => [b, a])));
 }
 
+// פלייאוף בסגנון ליגת העל: אחרי העונה הסדירה 6 הראשונות משחקות זו מול זו פעמיים, ו-8 האחרונות פעם אחת. הנקודות נשמרות
+export const PLAYOFF_LEAGUES = { israel: { top: 6 } };
+export function maybeBuildPlayoff(career) {
+  career.playoff = career.playoff || {};
+  for (const lk of Object.keys(PLAYOFF_LEAGUES)) {
+    const sch = career.schedule[lk];
+    if (!sch || !sch.length || career.playoff[lk] || !career.splitSeason) continue;
+    if (sch.some((rd) => !rd.po && rd.matches.some((m) => m.hs == null))) continue;
+    const tbl = sortedTable(career, lk).map((x) => x.name);
+    const n = PLAYOFF_LEAGUES[lk].top;
+    const top = tbl.slice(0, n), bottom = tbl.slice(n);
+    const rr = (teams, twice) => {
+      const t = teams.slice(); if (t.length % 2) t.push(null);
+      const k = t.length, out = [];
+      for (let j = 0; j < k - 1; j++) { const m = []; for (let i = 0; i < k / 2; i++) { const a = t[i], b = t[k - 1 - i]; if (a && b) m.push(j % 2 ? [b, a] : [a, b]); } out.push(m); t.splice(1, 0, t.pop()); }
+      return twice ? out.concat(out.map((m) => m.map(([a, b]) => [b, a]))) : out;
+    };
+    const lastDay = Math.max(...sch.map((x) => x.day));
+    const up = rr(top, true), dn = rr(bottom, false);
+    const R = Math.max(up.length, dn.length);
+    let rdNo = sch.length;
+    for (let i = 0; i < R; i++) {
+      const day = lastDay + 14 + 7 * i;
+      const matches = [...(up[i] || []).map(([h, a]) => ({ h, a, hs: null, as: null, po: 'top' })), ...(dn[i] || []).map(([h, a]) => ({ h, a, hs: null, as: null, po: 'bottom' }))];
+      if (matches.length) sch.push({ day, rd: ++rdNo, po: true, matches });
+    }
+    career.playoff[lk] = { top, bottom };
+    if (career.league === lk) {
+      const inTop = top.includes(career.club);
+      addNews(career, inTop ? `🏆 העונה הסדירה נגמרה! ${career.club} בפלייאוף העליון ונאבקת על האליפות.` : `⚔️ העונה הסדירה נגמרה. ${career.club} בפלייאוף התחתון ונאבקת להישאר בליגה.`);
+      rebuildFixtures(career);
+    }
+  }
+}
+
 function buildLeagueSchedule(career, r) {
   const sched = {};
   for (const lk of LEAGUE_KEYS) {
@@ -61,7 +96,9 @@ function buildLeagueSchedule(career, r) {
     if (teams.length < 2) { sched[lk] = []; continue; }
     const rounds = roundRobin(teams, r);
     const R = rounds.length;
-    sched[lk] = rounds.map((m, i) => ({ day: SAT0 + 7 * Math.round(1 + (i * 45) / Math.max(1, R - 1)), matches: m.map(([h, a]) => ({ h, a, hs: null, as: null })) }));
+    // בליגת העל העונה הסדירה קצרה יותר, כדי שיהיה מקום לפלייאוף העליון והתחתון
+    const span = PLAYOFF_LEAGUES[lk] ? 30 : 45;
+    sched[lk] = rounds.map((m, i) => ({ day: SAT0 + 7 * Math.round(1 + (i * span) / Math.max(1, R - 1)), rd: i + 1, matches: m.map(([h, a]) => ({ h, a, hs: null, as: null })) }));
   }
   return sched;
 }
@@ -248,6 +285,7 @@ export function createCareer(opts) {
     career.talkLog = [{ sender: 'npc', author: 'המנהל המקצועי', text: `שלום ${career.name}, ברוך הבא לתפקיד המאמן של ${club.name}. התקציב שלך ${club.budgetM} מיליון אירו. ההנהלה סומכת עליך.` }];
   }
   career.schedule = buildLeagueSchedule(career, r);
+  career.splitSeason = true; career.playoff = {};
   career.standings = emptyStandings(career);
   career.brackets = buildBrackets(career, r);
   career.objectives = opts.mode === 'manager' ? makeObjectives(career) : [];
@@ -302,8 +340,10 @@ function applyLeague(career, lk, h, a, hs, as) {
 }
 
 export function sortedTable(career, lk) {
-  return Object.entries(career.standings[lk] || {}).map(([name, s]) => ({ name, ...s, gd: s.gf - s.ga }))
-    .sort((x, y) => y.pts - x.pts || y.gd - x.gd || y.gf - x.gf || x.name.localeCompare(y.name, 'he'));
+  const po = career.playoff && career.playoff[lk];
+  const grp = (n) => (po ? (po.top.includes(n) ? 0 : 1) : 0);
+  return Object.entries(career.standings[lk] || {}).map(([name, s]) => ({ name, ...s, gd: s.gf - s.ga, group: po ? (grp(name) ? 'bottom' : 'top') : null }))
+    .sort((x, y) => grp(x.name) - grp(y.name) || y.pts - x.pts || y.gd - x.gd || y.gf - x.gf || x.name.localeCompare(y.name, 'he'));
 }
 
 function advanceBracket(career, key) {
@@ -362,6 +402,7 @@ export function processDay(career, d) {
       }
     }
   }
+  maybeBuildPlayoff(career);
   for (const key of ['ucl', 'cwc']) {
     const b = career.brackets[key];
     if (b.champion) continue;
@@ -498,6 +539,7 @@ export function recordUserResult(career, fx, myGoals, oppGoals, extra = {}) {
   if (tr.length) out.notes.push(`🏋️ אימונים: ${tr.slice(0, 3).join(', ')}${tr.length > 3 ? ` ועוד ${tr.length - 3}` : ''}`);
   // לאחר המשחק מסמלצים את שאר המשחקים של אותו יום
   processDay(career, fx.day);
+  maybeBuildPlayoff(career);
   rebuildFixtures(career);
   checkObjectives(career);
   return out;
@@ -635,6 +677,7 @@ export function newSeason(career) {
   career.season++;
   career.day = 1; career.matchday = 1; career.calendarMonthIdx = 0;
   career.schedule = buildLeagueSchedule(career, r);
+  career.splitSeason = true; career.playoff = {};
   career.standings = emptyStandings(career);
   career.brackets = buildBrackets(career, r);
   career.freeAgents = makeFreeAgents(career.seed + career.season);

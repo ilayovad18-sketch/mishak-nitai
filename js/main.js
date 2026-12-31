@@ -707,6 +707,7 @@ function openSettings() {
       <span class="muted" id="s-cloud" style="font-size:12.5px"></span></div>`}
     <b style="font-size:14px">♿ נגישות</b>
     <div class="row" style="flex-wrap:wrap"><label class="check"><input type="checkbox" id="s-big"> טקסט גדול</label><label class="check"><input type="checkbox" id="s-con"> ניגודיות גבוהה</label><label class="check"><input type="checkbox" id="s-rm"> פחות תנועה והבהובים</label></div>
+    <label class="f">אורך משחק<select id="s-len"><option value="quick">מהיר (דקה וחצי לכל המשחק)</option><option value="normal">רגיל (4 דקות)</option><option value="long">ארוך (8 דקות)</option></select></label>
     <label class="f">חבילת שידור<select id="s-bc"><option value="modern">מודרנית</option><option value="classic">קלאסית</option><option value="neon">ניאון</option></select></label>
     <label class="f">מצלמת משחק<select id="s-cam"><option value="broadcast">שידור (מומלץ)</option><option value="close">קרובה</option><option value="far">רחבה</option></select></label>
     <div class="row"><label class="check"><input type="checkbox" id="s-sound"> סאונד ואפקטים</label><label class="check"><input type="checkbox" id="s-comm"> שדרנות בעברית</label></div>
@@ -721,10 +722,10 @@ function openSettings() {
   </div><div class="foot"><button class="btn btn-primary" data-close>סיום</button></div>`);
   const m = md.m;
   $('#s-mode', m).value = settings.controlMode; $('#s-joy', m).value = settings.joystickSide; $('#s-size', m).value = settings.touchSize;
-  $('#s-diff', m).value = settings.difficulty; $('#s-q', m).value = settings.quality; $('#s-cam', m).value = settings.camera || 'broadcast'; $('#s-bc', m).value = settings.broadcast || 'modern'; $('#s-cer', m).checked = settings.ceremony !== false; $('#s-big', m).checked = !!settings.bigText; $('#s-con', m).checked = !!settings.contrast; $('#s-rm', m).checked = !!settings.reduceMotion; $('#s-sound', m).checked = settings.sound; $('#s-comm', m).checked = settings.commentary;
+  $('#s-diff', m).value = settings.difficulty; $('#s-q', m).value = settings.quality; $('#s-cam', m).value = settings.camera || 'broadcast'; $('#s-bc', m).value = settings.broadcast || 'modern'; $('#s-len', m).value = settings.matchLen || 'quick'; $('#s-cer', m).checked = settings.ceremony !== false; $('#s-big', m).checked = !!settings.bigText; $('#s-con', m).checked = !!settings.contrast; $('#s-rm', m).checked = !!settings.reduceMotion; $('#s-sound', m).checked = settings.sound; $('#s-comm', m).checked = settings.commentary;
   const upd = () => {
     settings.controlMode = $('#s-mode', m).value; settings.joystickSide = $('#s-joy', m).value; settings.touchSize = $('#s-size', m).value;
-    settings.difficulty = $('#s-diff', m).value; settings.quality = $('#s-q', m).value; settings.camera = $('#s-cam', m).value; settings.broadcast = $('#s-bc', m).value; settings.ceremony = $('#s-cer', m).checked; settings.bigText = $('#s-big', m).checked; settings.contrast = $('#s-con', m).checked; settings.reduceMotion = $('#s-rm', m).checked; settings.sound = $('#s-sound', m).checked; settings.commentary = $('#s-comm', m).checked;
+    settings.difficulty = $('#s-diff', m).value; settings.quality = $('#s-q', m).value; settings.camera = $('#s-cam', m).value; settings.broadcast = $('#s-bc', m).value; settings.matchLen = $('#s-len', m).value; settings.ceremony = $('#s-cer', m).checked; settings.bigText = $('#s-big', m).checked; settings.contrast = $('#s-con', m).checked; settings.reduceMotion = $('#s-rm', m).checked; settings.sound = $('#s-sound', m).checked; settings.commentary = $('#s-comm', m).checked;
     applySettings();
     const c = getCareer(); if (c && !$('#app').classList.contains('hidden')) { c.difficulty = settings.difficulty; save(); }
   };

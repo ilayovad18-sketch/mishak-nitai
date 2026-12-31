@@ -30,6 +30,12 @@ export class Sim {
     this.onEvent = onEvent;
     this.matchSeconds = matchSeconds;
     this.clock = 0;
+    // שעון המשחק בדקות: 45 לכל מחצית ועוד תוספת זמן. rate ממיר שניות אמיתיות לדקות
+    this.rate = 90 / matchSeconds;
+    this.min = 0;
+    this.added = [null, null];
+    this.stoppage = [0, 0];
+    this.h2 = false;
     this.half = 1;
     this.score = [0, 0];
     this.state = 'kickoff';
@@ -88,6 +94,7 @@ export class Sim {
     b.owner = taker; b.lastTeam = team;
     this.state = 'kickoff'; this.stateT = 0;
     this.kickoffTeam = team;
+    if (this.half === 2 && !this.h2) { this.h2 = true; this.min = 45; }
     this.restart = null;
     if (team === this.userTeam && !this.fixedControl) this.setControlled(taker);
   }
@@ -117,7 +124,7 @@ export class Sim {
   step(dt, input) {
     this.stateT += dt;
     if (this.state === 'play' || this.state === 'restart' || this.state === 'kickoff') {
-      if (this.state === 'play') this.clock += dt;
+      if (this.state === 'play') { this.clock += dt; this.min += dt * this.rate; }
       if (this.ball.owner) this.possTime[this.ball.owner.team] += dt;
     }
     if (this.state === 'kickoff' && this.stateT > 0.9) this.state = 'play';
@@ -140,8 +147,16 @@ export class Sim {
     }
     this.integratePlayers(dt);
     this.updateBall(dt);
-    if (this.state === 'play' && this.clock >= this.matchSeconds / 2 && this.half === 1) { this.half = 2; this.state = 'halftime'; this.stateT = 0; this.emit('half'); }
-    if (this.state === 'play' && this.clock >= this.matchSeconds) { this.state = 'end'; this.stateT = 0; this.emit('end'); }
+    // תוספת הזמן נקבעת בדקה האחרונה של כל מחצית לפי מה שקרה בה (שערים, VAR, פציעות, חילופים)
+    const hi = this.half - 1;
+    if (this.state === 'play' && this.added[hi] == null && this.min >= (hi ? 89 : 44)) {
+      const base = hi ? 2 : 1;
+      const extra = Math.round(this.stoppage[hi] + this.rng() * 1.4);
+      this.added[hi] = Math.max(base, Math.min(hi ? 8 : 5, base + extra));
+      this.emit('added', { half: this.half, mins: this.added[hi] });
+    }
+    if (this.state === 'play' && this.half === 1 && this.added[0] != null && this.min >= 45 + this.added[0]) { this.half = 2; this.state = 'halftime'; this.stateT = 0; this.emit('half'); }
+    if (this.state === 'play' && this.half === 2 && this.added[1] != null && this.min >= 90 + this.added[1]) { this.state = 'end'; this.stateT = 0; this.emit('end'); }
   }
 
   updateRestart(dt, input) {
@@ -1032,4 +1047,14 @@ export class Sim {
     return s;
   }
   userTeamStats() { return this.teamStats(this.userTeam); }
+}
+
+// הוספת זמן לתוספת של המחצית הנוכחית (בדקות)
+Sim.prototype.addStoppage = function (m) { this.stoppage[this.half - 1] += m; };
+// התצוגה של השעון: 45+2 או 90+4 בתוספת הזמן
+export function clockLabel(s) {
+  const m = s.min ?? s.clock;
+  if (s.half === 1 && m >= 45) return `45+${Math.max(1, Math.ceil(m - 45))}'`;
+  if (s.half === 2 && m >= 90) return `90+${Math.max(1, Math.ceil(m - 90))}'`;
+  return `${Math.floor(m)}'`;
 }

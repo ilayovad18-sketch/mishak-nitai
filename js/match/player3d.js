@@ -399,7 +399,8 @@ export class PlayerModel {
         case 'catch': { P.lsx = -1.35; P.lsz = 0.3; P.rsx = -1.35; P.rsz = -0.3; P.lex = -1.0; P.rex = -1.0; P.bx = 0.15; P.lkx = 0.35; P.rkx = 0.35; break; }
         case 'throw': { const q = smooth(kk); P.lsx = -3 + 3.2 * q; P.rsx = -3 + 3.2 * q; P.lex = -0.6 * (1 - q); P.rex = -0.6 * (1 - q); P.bx = -0.3 + 0.55 * q; P.hx = -0.2 + 0.3 * q; break; }
         case 'cel_siu': {
-          if (kk >= 0.45 && kk < 0.7) { const q = (kk - 0.45) / 0.25; P.bpy = Math.sin(Math.PI * q) * 1.3; P.by = Math.PI * q; P.lsx = -1.6; P.lsz = -0.6; P.rsx = -1.6; P.rsz = 0.6; P.lkx = 1.0; P.rkx = 1.0; }
+          if (kk < 0.45) { const h = Math.abs(Math.sin(kk * Math.PI * 4)); P.bpy = h * 0.18; P.lsx = -2.6 + h * 0.5; P.rsx = -2.6 + h * 0.5; P.lsz = -0.3; P.rsz = 0.3; P.hx = -0.25; }
+          else if (kk >= 0.45 && kk < 0.7) { const q = (kk - 0.45) / 0.25; P.bpy = Math.sin(Math.PI * q) * 1.65; P.by = Math.PI * q; P.lsx = -1.6; P.lsz = -0.6; P.rsx = -1.6; P.rsz = 0.6; P.lkx = 1.0; P.rkx = 1.0; }
           else if (kk >= 0.7) { P.by = Math.PI; P.lsx = 0.25; P.lsz = -1.25; P.rsx = 0.25; P.rsz = 1.25; P.lex = -0.1; P.rex = -0.1; P.lhz = -0.28; P.rhz = 0.28; P.lhx = 0; P.rhx = 0; P.lkx = 0.15; P.rkx = 0.15; P.bx = -0.18; P.hx = -0.35; P.ty = 0; P.py = 0; }
           break;
         }

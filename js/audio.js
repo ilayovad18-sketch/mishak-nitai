@@ -319,3 +319,33 @@ export function stopMenuMusic() {
   menuGain = null;
 }
 export function menuMusicOn() { return !!menuTimer; }
+
+// שיר שער: מנגינה מקורית קצרה ומקפיצה (בערך 6 שניות) עם תופים, דרך ערוץ האצטדיון
+const GOAL_MEL = [72, 72, 76, 79, 76, 72, 74, 77, 81, 77, 74, 79, 79, 83, 84, 84];
+export function goalSong(win = true) {
+  if (!ctx || !enabled) return;
+  const bus = ctx.createGain(); bus.gain.value = 0.0001; bus.connect(busOf('stadium'));
+  const t0 = ctx.currentTime + 0.05;
+  bus.gain.exponentialRampToValueAtTime(0.5, t0 + 0.3);
+  bus.gain.setTargetAtTime(0.0001, t0 + 5.6, 0.4);
+  const beat = 0.19;
+  const shift = win ? 0 : -5;
+  GOAL_MEL.forEach((n, i) => {
+    const t = t0 + i * beat * (i % 4 === 3 ? 1.6 : 1) + Math.floor(i / 4) * beat * 0.6;
+    for (const [type, mul, amp] of [['square', 1, 0.16], ['sawtooth', 0.5, 0.08]]) {
+      const o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();
+      o.type = type; o.frequency.value = 440 * Math.pow(2, (n + shift - 69) / 12) * mul;
+      f.type = 'lowpass'; f.frequency.value = 3200;
+      o.connect(f); f.connect(g); g.connect(bus); env(g, t, 0.01, amp, beat * 1.4);
+      o.start(t); o.stop(t + beat * 1.8);
+    }
+  });
+  for (let k = 0; k < 24; k++) {
+    const t = t0 + k * 0.24;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.setValueAtTime(130, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+    o.connect(g); g.connect(bus); env(g, t, 0.005, k % 2 ? 0.25 : 0.55, 0.16); o.start(t); o.stop(t + 0.2);
+    if (k % 2) { const nb = ctx.createBufferSource(); nb.buffer = noiseBuffer(0.12); const hf = ctx.createBiquadFilter(); hf.type = 'highpass'; hf.frequency.value = 1800; const ng = ctx.createGain(); nb.connect(hf); hf.connect(ng); ng.connect(bus); env(ng, t, 0.003, 0.22, 0.1); nb.start(t); }
+  }
+  setTimeout(() => { try { bus.disconnect(); } catch (e) { /* ignore */ } }, 7500);
+}

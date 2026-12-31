@@ -90,7 +90,7 @@ function renderStats() {
 
 function me() { return career.mode === 'player' ? C.squadOf(career).players.find((p) => p.id === career.userPlayerId) : null; }
 
-function refresh() { renderStats(); renderView(); save(); maybeDecision(); }
+function refresh() { roundView = null; renderStats(); renderView(); save(); maybeDecision(); }
 
 function renderView() {
   const v = $('#view');
@@ -453,6 +453,30 @@ function tieHtml(t) {
 }
 
 // ===================== לוח שנה =====================
+// מחזורי הליגה עם תוצאות וטבלה חיה, מתחת ללוח השנה
+let roundView = null;
+function roundsHtml() {
+  const lk = career.league;
+  const sch = career.schedule[lk] || [];
+  if (!sch.length) return '';
+  const curIdx = Math.max(0, sch.findIndex((rd) => rd.matches.some((m) => m.hs == null)));
+  const done = sch.every((rd) => rd.matches.every((m) => m.hs != null));
+  if (roundView == null || roundView >= sch.length) roundView = done ? sch.length - 1 : curIdx;
+  const rd = sch[roundView];
+  const tbl = C.sortedTable(career, lk);
+  const po = career.playoff && career.playoff[lk];
+  const totalFor = (name) => sch.filter((x) => x.matches.some((m) => m.h === name || m.a === name)).length;
+  const label = rd.po ? `פלייאוף • מחזור ${rd.rd || roundView + 1}` : `מחזור ${rd.rd || roundView + 1}`;
+  const matches = rd.matches.map((m) => {
+    const mine = m.h === career.club || m.a === career.club;
+    return `<div class="rd-m ${mine ? 'mine' : ''}">${m.po ? `<span class="chip ${m.po === 'top' ? 'y' : ''}" style="font-size:10.5px">${m.po === 'top' ? 'עליון' : 'תחתון'}</span>` : ''}<span class="t h">${escapeHtml(m.h)}</span>${crestImg(career.clubs[m.h], 22)}<b class="num">${m.hs != null ? `${m.hs} - ${m.as}` : '—'}</b>${crestImg(career.clubs[m.a], 22)}<span class="t a">${escapeHtml(m.a)}</span></div>`;
+  }).join('');
+  const rows = tbl.map((r, i) => `${po && i === po.top.length ? '<tr class="sep"><td colspan="5">פלייאוף תחתון</td></tr>' : ''}<tr class="${r.name === career.club ? 'me' : ''}"><td class="num">${i + 1}</td><td>${escapeHtml(r.name)}</td><td class="num">${r.p}/${totalFor(r.name)}</td><td class="num">${r.gd > 0 ? '+' : ''}${r.gd}</td><td class="num"><b>${r.pts}</b></td></tr>`).join('');
+  return `<div class="cols-2" style="margin-top:12px"><div class="card"><div class="cal-head"><button class="btn btn-ghost btn-sm" id="rd-prev" ${roundView === 0 ? 'disabled' : ''}>→</button><h3>${escapeHtml(label)} <span class="muted" style="font-size:13px">• ${escapeHtml(C.dayLabel(rd.day))}</span></h3><button class="btn btn-ghost btn-sm" id="rd-next" ${roundView >= sch.length - 1 ? 'disabled' : ''}>←</button></div>
+    <div class="rd-list">${matches}</div><p class="muted" style="font-size:12.5px;margin:8px 0 0">${escapeHtml(LEAGUES[lk].name)}: <bdi class="num">${sch.length}</bdi> מחזורים${C.PLAYOFF_LEAGUES[lk] ? (po ? '' : ', ואחרי 26 מחזורים הליגה מתפצלת לפלייאוף עליון ותחתון') : ''}.</p></div>
+    <div class="card"><h3>${done ? `🏆 ${escapeHtml(tbl[0].name)} אלופת ${escapeHtml(LEAGUES[lk].name)}!` : '📊 הטבלה עכשיו'}</h3><table class="tbl mini-tbl"><thead><tr><th>#</th><th>קבוצה</th><th>מש׳</th><th>הפרש</th><th>נק׳</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+}
+
 function viewCalendar(v) {
   const m = career.calendarMonthIdx;
   const first = C.firstDayOfMonth(m);
@@ -476,6 +500,10 @@ function viewCalendar(v) {
   v.innerHTML = `<div class="card"><div class="cal-head"><button class="btn btn-ghost btn-sm" id="cal-prev" ${m === 0 ? 'disabled' : ''}>→ חודש קודם</button><h3>${C.MONTHS_HE[m]} <bdi class="num">${C.YEAR}</bdi></h3><button class="btn btn-ghost btn-sm" id="cal-next" ${m === 11 ? 'disabled' : ''}>חודש הבא ←</button><span class="sp"></span><button class="btn btn-ghost btn-sm" id="cal-day">+יום</button><button class="btn btn-blue btn-sm" id="cal-jump">⏭ קפוץ למשחק הבא</button></div>
     <div class="cal">${C.DAYS_HE.map((d) => `<div class="dn">${d}</div>`).join('')}${cells.join('')}</div>
     <div class="legend"><span><i style="background:#22c55e"></i>היום</span><span><i style="background:#2563eb"></i>ליגה</span><span><i style="background:#38bdf8;box-shadow:0 0 8px #38bdf8"></i>גביע האלופות</span><span><i style="background:#facc15"></i>מונדיאל המועדונים</span><span>📍 ${escapeHtml(C.windowLabel(career.day))}</span></div></div>`;
+  v.insertAdjacentHTML('beforeend', roundsHtml());
+  const rp = $('#rd-prev', v), rn = $('#rd-next', v);
+  if (rp) rp.addEventListener('click', () => { roundView = Math.max(0, roundView - 1); renderView(); });
+  if (rn) rn.addEventListener('click', () => { roundView = roundView + 1; renderView(); });
   $('#cal-prev', v).addEventListener('click', () => { career.calendarMonthIdx = Math.max(0, m - 1); renderView(); });
   $('#cal-next', v).addEventListener('click', () => { career.calendarMonthIdx = Math.min(11, m + 1); renderView(); });
   $('#cal-day', v).addEventListener('click', () => { const r = C.advanceDay(career); if (!r.ok) toast(r.reason === 'match' ? 'יש משחק היום. עבור ללשונית המשחק.' : 'העונה הסתיימה', 'err'); refresh(); });
