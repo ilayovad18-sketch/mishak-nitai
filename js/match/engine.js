@@ -5,12 +5,13 @@ import { HALF_W, HALF_D, BALL_R, GOAL_H } from './dims.js';
 import { PlayerModel, beardFor } from './player3d.js';
 
 // מצלמות: [גובה, מרחק]
-const CAMS = { far: [31, 42, 0.12, 0.55], broadcast: [21, 29, 0.55, 0.78], close: [15, 21, 0.7, 0.88] };
+const CAMS = { far: [31, 42, 0.12, 0.55], broadcast: [20, 50, 0.35, 0.7], close: [15, 21, 0.7, 0.88] };
 // הכדור מוצג קטן יותר מרדיוס הפיזיקה כדי שייראה טבעי ליד השחקנים
 const VIS_R = 0.3;
 import { Sim, clockLabel } from './sim.js';
 import { lineupPlayers, venueOf, STYLES } from '../data.js';
-import { escapeHtml } from '../util.js';
+import { escapeHtml, colorDist } from '../util.js';
+import { crestImg } from '../art.js';
 import { sfx, speak, line, startCrowd, stopCrowd, crowdLevel, unlock, playAnthem, stopAnthem, anthemTimeline, chant, goalSong } from '../audio.js';
 
 const CELEBS = [['cel_siu', 'קפיצה וסיבוב', '1'], ['cel_slide', 'גלישה', '2'], ['cel_jump', 'קפיצה', '3'], ['cel_heart', 'לב לקהל', '4'], ['cel_dance', 'ריקוד', '5']];
@@ -107,13 +108,13 @@ class Game {
     const r = this.root;
     const home = this.fixture.home;
     const mine = this.kits.mine, theirs = this.kits.theirs;
-    const L = home ? { code: this.myClub.code, c: mine.shirt } : { code: this.opp.code, c: theirs.shirt };
-    const R = home ? { code: this.opp.code, c: theirs.shirt } : { code: this.myClub.code, c: mine.shirt };
+    const L = home ? { code: this.myClub.code, c: mine.shirt, club: this.myClub } : { code: this.opp.code, c: theirs.shirt, club: this.opp };
+    const R = home ? { code: this.opp.code, c: theirs.shirt, club: this.opp } : { code: this.myClub.code, c: mine.shirt, club: this.myClub };
     r.classList.add('bc-' + this.broadcast);
     r.innerHTML = `
       <canvas class="gl"></canvas>
       <div class="hud">
-        <div class="scoreboard"><div class="sb-team"><span class="kit" style="background:${L.c}"></span>${escapeHtml(L.code)}</div><div class="sb-score" id="sb-score">0 - 0</div><div class="sb-team">${escapeHtml(R.code)}<span class="kit" style="background:${R.c}"></span></div><div class="sb-clock" id="sb-clock">0'</div><div class="sb-comp">${escapeHtml(this.trial ? 'משחק מבחן' : this.fixture.compLabel)}${this.venue && this.venue.stadium ? ` • ${escapeHtml(this.venue.stadium)}` : ''}</div></div>
+        <div class="scoreboard"><div class="sb-team"><span class="kit" style="background:${L.c}"></span><span class="sb-cr">${crestImg(L.club, 22)}</span>${escapeHtml(L.code)}</div><div class="sb-score" id="sb-score">0 - 0</div><div class="sb-team">${escapeHtml(R.code)}<span class="sb-cr">${crestImg(R.club, 22)}</span><span class="kit" style="background:${R.c}"></span></div><div class="sb-clock" id="sb-clock">0'</div><div class="sb-comp">${escapeHtml(this.trial ? 'משחק מבחן' : this.fixture.compLabel)}${this.venue && this.venue.stadium ? ` • ${escapeHtml(this.venue.stadium)}` : ''}</div></div>
         <div class="hud-btns"><button class="hud-btn" id="btn-pause" aria-label="השהה">⏸</button>${this.career.mode === 'manager' ? '<button class="hud-btn hud-wide" id="btn-tactics" aria-label="חילופים וטקטיקה">🔄 חילופים</button>' : ''}</div>
         <div class="commentary" id="commentary" style="opacity:0"></div>
         <canvas class="radar" id="radar" width="164" height="102"></canvas>
@@ -122,12 +123,12 @@ class Game {
         ${this.mobile ? '' : '<button class="hint-keys" id="btn-keys" type="button">⌨️ <b>H</b> כל המקשים</button>'}
         <div id="overlay-slot"></div>
       </div>
-      ${this.mobile ? `<div class="touch-ui ${this.settings.joystickSide === 'right' ? 'right' : ''} ${this.settings.touchSize === 'large' ? 'large' : ''}" id="touch">
+      ${this.mobile ? `<div class="touch-ui ${this.settings.joystickSide === 'right' ? 'right' : ''} ${this.settings.touchSize === 'large' ? 'large' : this.settings.touchSize === 'small' ? 'small' : ''}" id="touch" style="--t-op:${this.settings.touchOpacity ?? 0.9}">
         <div class="joy-zone" id="joyzone"><div class="joy" id="joy"><div class="knob" id="knob"></div></div></div>
         <div class="tcluster v2">
-          <button class="tbtn kick" data-b="kick" data-att="בעיטה" data-def="גלישה"><span>בעיטה</span></button>
-          <button class="tbtn pass" data-b="pass" data-att="מסירה" data-def="החלפה"><span>מסירה</span></button>
-          <button class="tbtn sprint" data-b="sprint"><span>ספרינט</span></button>
+          <button class="tbtn kick" data-b="kick" data-att="בעיטה" data-def="גלישה"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg><span>בעיטה</span></button>
+          <button class="tbtn pass" data-b="pass" data-att="מסירה" data-def="החלפה"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h12M12 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>מסירה</span></button>
+          <button class="tbtn sprint" data-b="sprint"><svg class="ti" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3L5 14h6l-1 7 8-11h-6z" fill="currentColor"/></svg><span>ספרינט</span></button>
           <button class="tbtn wheel" id="twheel-btn" aria-label="עוד פעולות"><span>✦</span></button>
           <div class="twheel" id="twheel" aria-hidden="true">
             <button class="wopt" data-w="through" data-att="עומק" data-def="לחץ" style="--a:-90deg"><span>עומק</span></button>
@@ -160,7 +161,7 @@ class Game {
     this.renderer = renderer;
     const scene = new THREE.Scene();
     this.scene = scene;
-    this.camera = new THREE.PerspectiveCamera(40, 1, 0.5, 900);
+    this.camera = new THREE.PerspectiveCamera(37, 1, 0.5, 900);
     const venue = this.venue;
     const homeKit = this.fixture.home ? this.kits.mine : this.kits.theirs, awayKit = this.fixture.home ? this.kits.theirs : this.kits.mine;
     this.stadium = buildStadium(scene, { quality: this.low ? 'low' : 'high', homeColor: homeKit.shirt, awayColor: awayKit.shirt, renderer, capacity: venue.capacity, stadiumName: venue.stadium || '', homeName: (this.fixture.home ? this.myClub : this.opp).name, awayName: (this.fixture.home ? this.opp : this.myClub).name });
@@ -198,7 +199,16 @@ class Game {
     const kit = team === 0 ? this.kits.mine : this.kits.theirs;
     const isUser = p.data.isUser;
     const look = this.career.look || {};
-    const gkColor = team === 0 ? '#0284c7' : '#f59e0b';
+    // צבע שוער שלא מתנגש באף אחת מהתלבושות או בשוער השני
+    if (!this.gkColors) {
+      const pal = ['#0284c7', '#f59e0b', '#a3e635', '#ec4899', '#7c3aed', '#14b8a6', '#111827', '#f8fafc', '#f97316'];
+      const kits = [this.kits.mine.shirt, this.kits.theirs.shirt, this.kits.mine.shorts, this.kits.theirs.shorts];
+      const score = (c, extra = []) => Math.min(...[...kits, ...extra].map((k) => colorDist(c, k)));
+      const g0 = pal.slice().sort((a, b) => score(b) - score(a))[0];
+      const g1 = pal.filter((c) => c !== g0).sort((a, b) => score(b, [g0]) - score(a, [g0]))[0];
+      this.gkColors = [g0, g1];
+    }
+    const gkColor = this.gkColors[team];
     const m = new PlayerModel({
       shirt: p.isGK ? gkColor : kit.shirt, shorts: p.isGK ? '#0f172a' : kit.shorts, socks: p.isGK ? gkColor : kit.socks || kit.shirt,
       skin: isUser ? look.skin : p.data.skin, hair: isUser ? look.hair : p.data.hair, hairColor: p.data.hairColor || '#1c1917',
@@ -268,9 +278,13 @@ class Game {
       scene.add(m.group);
       return m;
     };
-    const ref = { m: mk('#e11d48'), x: -6, z: 8, h: 0 };
+    // צבע השופטים: הכי רחוק מהתלבושות של שתי הקבוצות ומהשוערים
+    const used = [this.kits.mine.shirt, this.kits.theirs.shirt, ...(this.gkColors || [])];
+    const refPal = ['#111827', '#e11d48', '#22d3ee', '#a3e635', '#f97316', '#7c3aed'];
+    const refC = refPal.slice().sort((a, b) => Math.min(...used.map((k) => colorDist(b, k))) - Math.min(...used.map((k) => colorDist(a, k))))[0];
+    const ref = { m: mk(refC), x: -6, z: 8, h: 0 };
     const lines = [-1, 1].map((side) => {
-      const o = { m: mk('#f59e0b'), x: 0, z: side * (HALF_D + 1.3), h: 0, side };
+      const o = { m: mk(refC), x: 0, z: side * (HALF_D + 1.3), h: 0, side };
       const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.3), new THREE.MeshBasicMaterial({ color: '#facc15', side: THREE.DoubleSide }));
       flag.position.set(0.32, 1.2, 0.1);
       o.m.group.add(flag); o.flag = flag;
@@ -417,7 +431,7 @@ class Game {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.portrait = w / h < 1;
-    this.camera.fov = this.portrait ? 58 : w / h < 1.5 ? 44 : 38;
+    this.camera.fov = this.portrait ? 58 : w / h < 1.5 ? 36 : 30;
     this.camera.updateProjectionMatrix();
   }
 
@@ -778,6 +792,37 @@ class Game {
   }
 
   // ---------------- אירועים ----------------
+  // הודעות קטנות בצד המסך: שער, חילוף, כרטיס, פציעה, פנדל
+  notify(kind, title, sub = '') {
+    if (!this.root) return;
+    let box = this.root.querySelector('#notify');
+    if (!box) { box = document.createElement('div'); box.id = 'notify'; box.className = 'notify'; this.root.appendChild(box); }
+    const icon = { goal: '⚽', sub: '🔁', yellow: '', red: '', injury: '🩹', pen: '🎯', var: '📺' }[kind] || '•';
+    const el = document.createElement('div');
+    el.className = `nt nt-${kind}`;
+    el.innerHTML = `<i>${icon}</i><span><b>${escapeHtml(title)}</b>${sub ? `<em>${escapeHtml(sub)}</em>` : ''}</span><small>${escapeHtml(clockLabel(this.sim))}</small>`;
+    box.appendChild(el);
+    while (box.children.length > 3) box.firstChild.remove();
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 400); }, 4200);
+  }
+
+  // השופט מוציא כרטיס: כרטיס גדול באמצע ושורת הודעה
+  showCard(d) {
+    const nm = d.p.data ? d.p.data.name : '';
+    const team = d.p.team === 0 ? this.myClub.name : this.opp.name;
+    const red = d.color === 'red';
+    if (this.root) {
+      const el = document.createElement('div');
+      el.className = `ref-card ${red ? 'red' : 'yellow'}`;
+      el.innerHTML = `<div class="rc"></div><b>${escapeHtml(nm)}</b><span>${red ? (d.second ? 'צהוב שני: אדום' : 'כרטיס אדום') : 'כרטיס צהוב'}</span>`;
+      this.root.appendChild(el);
+      setTimeout(() => el.remove(), 2600);
+    }
+    this.notify(red ? 'red' : 'yellow', `${red ? 'אדום' : 'צהוב'} ל${nm.split(' ').slice(-1)[0]}`, red ? `${team} ממשיכה ב-10` : team);
+    this.comment(red ? `כרטיס אדום! ${nm} מורחק מהמגרש` : `כרטיס צהוב ל${nm}`, true, 'excited');
+    if (red) { sfx('groan'); const m = this.models[d.p.id]; if (m) m.group.visible = false; }
+  }
+
   // הלוח של השופט הרביעי עם דקות תוספת הזמן
   showAdded(mins) {
     if (!this.root) return;
@@ -804,6 +849,9 @@ class Game {
       case 'var': sim.addStoppage(1); this.startVar(d); break;
       case 'out': if (d.kind === 'corner') this.comment(line('corner')); else if (d.kind === 'throw' && Math.random() < 0.3) this.comment(line('out')); else if (d.kind === 'goalkick') { this.comment(line('gk')); if (sim.ball.shot === null) this.missReaction(); } break;
       case 'added': this.showAdded(d.mins); break;
+      case 'foul': { sfx('whistle'); this.flagUp = d.penalty ? this.t + 1.5 : this.flagUp; const nm = d.p.data ? d.p.data.name.split(' ').slice(-1)[0] : ''; if (!d.card) this.comment(d.penalty ? 'השופט מצביע על הנקודה הלבנה!' : `עבירה${nm ? ` של ${nm}` : ''}. בעיטה חופשית`, false, d.penalty ? 'excited' : 'calm'); break; }
+      case 'card': this.showCard(d); break;
+      case 'penalty': { this.banner('פנדל!', true); sfx('roar'); const tk = d.taker && d.taker.data ? d.taker.data.name : ''; this.notify('pen', 'פנדל', tk ? `${tk} ניגש לנקודה` : ''); if (d.team === 0) this.flash(this.mobile ? 'כוונו עם הג׳ויסטיק ולחצו בעיטה' : 'כוונו עם החצים ולחצו J'); setTimeout(() => { if (!this.destroyed) this.clearBanner(); }, 1600); break; }
       case 'half': sfx('whistle', 2); this.comment(line('half'), true); this.phase = 'halftime'; this.phaseT = 0; this.banner('מחצית', true); this.statsDue = true; break;
       case 'end': break;
       case 'request': this.comment('ביקשת כדור!'); break;
@@ -830,6 +878,7 @@ class Game {
     this.shake = 0.45;
     this.excite = 1;
     sfx('net'); sfx('goal');
+    { const sc = gi.scorer && gi.scorer.data ? gi.scorer.data.name : ''; const tm = gi.team === 0 ? this.myClub.name : this.opp.name; this.notify('goal', gi.own ? 'שער עצמי' : `שער! ${sc}`, tm); }
     this.stadium.rippleNet(gi.side, gi.z, gi.y);
     if ((gi.team === 0) === !!this.fixture.home && this.stadium.raiseScarves) this.stadium.raiseScarves(7);
     // מוזיקת שער באצטדיון: לשער של קבוצת הבית, ולכל שער שלך
@@ -1159,7 +1208,7 @@ class Game {
     this.el.slot.appendChild(div);
     div.querySelector('#res-cont').addEventListener('click', () => {
       sfx('click');
-      const res = { my, op, rating: rt.rating, userGoals: rt.goals || 0, userAssists: rt.assists || 0, oppName: this.fixture.opponent, team: this.sim.teamStats(0), oppTeam: this.sim.teamStats(1), realSeconds: Math.round((performance.now() - (this.startedAt || performance.now())) / 1000), comeback: !!(this.sim.maxBehind && this.sim.maxBehind[0] > 0 && my > op) };
+      const res = { cards: this.sim.cards.map((c) => ({ ...c, name: this.sim.players[c.id].data.name, team: c.team })), fouls: this.sim.fouls.slice(), my, op, rating: rt.rating, userGoals: rt.goals || 0, userAssists: rt.assists || 0, oppName: this.fixture.opponent, team: this.sim.teamStats(0), oppTeam: this.sim.teamStats(1), realSeconds: Math.round((performance.now() - (this.startedAt || performance.now())) / 1000), comeback: !!(this.sim.maxBehind && this.sim.maxBehind[0] > 0 && my > op) };
       if (this.pens) res.pens = this.fixture.home ? this.pens : [this.pens[1], this.pens[0]];
       this.finish(res);
     });
@@ -1225,8 +1274,9 @@ class Game {
         const i = +b.dataset.bench; const data = this.bench[i];
         const ent = sim.players.find((p) => p.team === 0 && p.slot === selSlot);
         if (ent.data.isUser) return;
-        const old = sim.substitute(selSlot, data); sim.addStoppage(0.3);
+        const old = sim.substitute(selSlot, data);
         if (!old) return;
+        sim.addStoppage(0.3); this.notify('sub', `נכנס: ${data.name}`, `יוצא: ${old.name}`);
         this.bench.splice(i, 1, old);
         if (this.makeBenchModels) this.makeBenchModels();
         this.scene.remove(this.models[ent.id].group);
@@ -1262,6 +1312,7 @@ class Game {
     const ctrl = sim.controlled;
     sim.players.forEach((p, i) => {
       const m = this.models[i];
+      if (p.off) { m.group.visible = false; return; }
       m.group.position.set(p.x, 0, p.z);
       m.group.rotation.y = p.heading;
       if (p.act && m._lastAct !== p.act) { m._lastAct = p.act; m.play(p.act.type, p.act.dur, { left: p.act.left, dir: p.act.dir, h: p.act.h }); }
@@ -1296,6 +1347,19 @@ class Game {
   broadcastCam(dt, goalFocus = false) {
     const b = this.sim.ball;
     const cam = this.camera;
+    const rs = this.sim.restart;
+    if (rs && this.phase === 'live' && (rs.kind === 'penalty' || rs.kind === 'corner' || (rs.kind === 'freekick' && Math.abs(b.x) > HALF_W - 40))) {
+      const d = this.sim.dir(rs.team);
+      let pos, look;
+      if (rs.kind === 'penalty') { pos = new THREE.Vector3(b.x - d * 9, 3.4, b.z + 0.01); look = new THREE.Vector3(HALF_W * d, 1.2, 0); }
+      else if (rs.kind === 'corner') { pos = new THREE.Vector3(b.x - d * 6, 7.5, b.z + Math.sign(b.z || 1) * 8); look = new THREE.Vector3(HALF_W * d - d * 10, 0, 0); }
+      else { pos = new THREE.Vector3(b.x - d * 11, 5.2, b.z * 0.9); look = new THREE.Vector3(HALF_W * d, 1.5, b.z * 0.3); }
+      cam.position.lerp(pos, Math.min(1, dt * 2.2));
+      if (!this.look) this.look = look.clone();
+      this.look.lerp(look, Math.min(1, dt * 2.6));
+      cam.lookAt(this.look);
+      return;
+    }
     const k = this.portrait ? 1.22 : 1;
     const tx = Math.max(-HALF_W + 18, Math.min(HALF_W - 18, b.x * 0.92));
     const [ch, cd, fz, lz] = CAMS[this.settings.camera] || CAMS.broadcast;

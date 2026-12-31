@@ -530,6 +530,13 @@ export function recordUserResult(career, fx, myGoals, oppGoals, extra = {}) {
   lineupPlayers(myClub).forEach((p) => { p.stamina = clamp((p.stamina ?? 100) + fit, 40, 100); });
   myClub.players.forEach((p) => { if (!myClub.lineup.includes(p.id)) p.stamina = clamp((p.stamina ?? 100) + 18 + fit, 40, 100); });
   fx.played = true;
+  // הרחקה במשחק: השחקן מושעה למשחק הבא
+  for (const p of myClub.players) if (p.suspended > 0) p.suspended--;
+  for (const cd of extra.cards || []) {
+    if (cd.team !== 0 || cd.color !== 'red') continue;
+    const p = myClub.players.find((q) => q.id === cd.pid);
+    if (p) { p.suspended = 1; out.notes.push(`🟥 ${p.name} הורחק ויחסר במשחק הבא`); if (myClub.lineup.includes(p.id)) clearInjuredFromLineup(myClub); }
+  }
   for (const n of afterMatchInjuries(career)) out.notes.push(n);
   if (career.mode === 'manager') {
     for (const n of effectsAfterMatch(career, myGoals, oppGoals)) out.notes.push(n);

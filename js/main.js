@@ -671,7 +671,7 @@ async function playMatch(fx) {
           out.notes.push(`בליגה הקבוצה שיחקה בלעדיך: ${league.my}-${league.op}`);
           out.rating = res.rating;
         } else {
-          out = C.recordUserResult(career, fx, res.my, res.op, { rating: res.rating, goals: res.userGoals, assists: res.userAssists, pens: res.pens });
+          out = C.recordUserResult(career, fx, res.my, res.op, { rating: res.rating, goals: res.userGoals, assists: res.userAssists, pens: res.pens, cards: res.cards });
         }
         save();
         Cloud.queueBackup(getCareer(), true);
@@ -696,7 +696,8 @@ function openSettings() {
   const md = openModal(`<h2>⚙️ הגדרות</h2><div class="grid" style="gap:12px">
     <label class="f">מצב שליטה<select id="s-mode"><option value="auto">אוטומטי לפי המכשיר</option><option value="desktop">מחשב: מקלדת ועכבר</option><option value="mobile">טלפון: ג׳ויסטיק מגע</option></select></label>
     <label class="f">צד הג׳ויסטיק<select id="s-joy"><option value="left">שמאל</option><option value="right">ימין</option></select></label>
-    <label class="f">גודל כפתורי מגע<select id="s-size"><option value="normal">רגיל (68 פיקסלים)</option><option value="large">גדול (82 פיקסלים)</option></select></label>
+    <label class="f">גודל כפתורי מגע<select id="s-size"><option value="small">קטן</option><option value="normal">רגיל</option><option value="large">גדול</option></select></label>
+    <label class="f">שקיפות כפתורי מגע<input type="range" id="s-op" min="35" max="100" step="5"></label>
     <label class="f">רמת קושי<select id="s-diff">${Object.entries(C.DIFFICULTY).map(([k, d]) => `<option value="${k}">${d.label}</option>`).join('')}</select></label>
     <label class="f">איכות גרפיקה<select id="s-q"><option value="auto">אוטומטית</option><option value="high">גבוהה</option><option value="low">חסכונית</option></select></label>
     <div class="row" style="flex-wrap:wrap"><label class="check"><input type="checkbox" id="s-cer"> טקס פתיחה עם התקווה לפני כל משחק</label></div>
@@ -721,10 +722,10 @@ function openSettings() {
     <p class="muted" style="margin:0;font-size:12.5px">כל שינוי נשמר מיד במכשיר הזה. רמת הקושי של קריירה קיימת משתנה גם היא.</p>
   </div><div class="foot"><button class="btn btn-primary" data-close>סיום</button></div>`);
   const m = md.m;
-  $('#s-mode', m).value = settings.controlMode; $('#s-joy', m).value = settings.joystickSide; $('#s-size', m).value = settings.touchSize;
+  $('#s-mode', m).value = settings.controlMode; $('#s-joy', m).value = settings.joystickSide; $('#s-size', m).value = settings.touchSize || 'normal'; $('#s-op', m).value = Math.round((settings.touchOpacity ?? 0.9) * 100);
   $('#s-diff', m).value = settings.difficulty; $('#s-q', m).value = settings.quality; $('#s-cam', m).value = settings.camera || 'broadcast'; $('#s-bc', m).value = settings.broadcast || 'modern'; $('#s-len', m).value = settings.matchLen || 'quick'; $('#s-cer', m).checked = settings.ceremony !== false; $('#s-big', m).checked = !!settings.bigText; $('#s-con', m).checked = !!settings.contrast; $('#s-rm', m).checked = !!settings.reduceMotion; $('#s-sound', m).checked = settings.sound; $('#s-comm', m).checked = settings.commentary;
   const upd = () => {
-    settings.controlMode = $('#s-mode', m).value; settings.joystickSide = $('#s-joy', m).value; settings.touchSize = $('#s-size', m).value;
+    settings.controlMode = $('#s-mode', m).value; settings.joystickSide = $('#s-joy', m).value; settings.touchSize = $('#s-size', m).value; settings.touchOpacity = (+$('#s-op', m).value || 90) / 100;
     settings.difficulty = $('#s-diff', m).value; settings.quality = $('#s-q', m).value; settings.camera = $('#s-cam', m).value; settings.broadcast = $('#s-bc', m).value; settings.matchLen = $('#s-len', m).value; settings.ceremony = $('#s-cer', m).checked; settings.bigText = $('#s-big', m).checked; settings.contrast = $('#s-con', m).checked; settings.reduceMotion = $('#s-rm', m).checked; settings.sound = $('#s-sound', m).checked; settings.commentary = $('#s-comm', m).checked;
     applySettings();
     const c = getCareer(); if (c && !$('#app').classList.contains('hidden')) { c.difficulty = settings.difficulty; save(); }

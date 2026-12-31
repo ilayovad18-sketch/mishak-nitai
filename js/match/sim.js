@@ -56,6 +56,9 @@ export class Sim {
     this.switchCd = 0;
     this.restart = null;
     this.goalInfo = null;
+    this._on = null;
+    this.cards = [];
+    this.fouls = [0, 0];
     this.stats = this.players.map(() => ({ goals: 0, assists: 0, shots: 0, onTarget: 0, passes: 0, passOk: 0, tackles: 0, saves: 0 }));
     this.possTime = [0, 0];
     this.kickoff(0);
@@ -81,7 +84,7 @@ export class Sim {
   kickoff(team) {
     const b = this.ball;
     Object.assign(b, { x: 0, y: BALL_R, z: 0, vx: 0, vy: 0, vz: 0, spin: 0, owner: null, passTarget: null, shot: null, noTouch: null });
-    for (const p of this.players) {
+    for (const p of this.on) {
       const d = this.dir(p.team);
       let [u, v] = kickoffSpot(this.forms[p.team], p.slot);
       if (p.team !== team && p.role === 'A') u = -10 - (p.taker ? 0 : 2);
@@ -89,7 +92,7 @@ export class Sim {
       p.heading = d > 0 ? Math.PI / 2 : -Math.PI / 2;
       p.act = null; p.stun = 0; p.dive = null; p.celebrate = null; p.emote = null;
     }
-    const taker = this.players.find((p) => p.team === team && p.taker);
+    const taker = this.on.find((p) => p.team === team && p.taker) || this.on.find((p) => p.team === team && !p.isGK && p.role === 'A') || this.on.find((p) => p.team === team && !p.isGK);
     taker.x = -0.9 * this.dir(team); taker.z = 0;
     b.owner = taker; b.lastTeam = team;
     this.state = 'kickoff'; this.stateT = 0;
@@ -105,8 +108,8 @@ export class Sim {
     const b = this.ball;
     Object.assign(b, { x, y: BALL_R, z, vx: 0, vy: 0, vz: 0, spin: 0, owner: null, passTarget: null, shot: null });
     let taker;
-    const mates = this.players.filter((p) => p.team === team && !p.isGK);
-    if (kind === 'goalkick') taker = this.players.find((p) => p.team === team && p.isGK);
+    const mates = this.on.filter((p) => p.team === team && !p.isGK);
+    if (kind === 'goalkick') taker = this.on.find((p) => p.team === team && p.isGK);
     else taker = mates.reduce((best, p) => (len(p.x - x, p.z - z) < len(best.x - x, best.z - z) ? p : best), mates[0]);
     const off = kind === 'throw' ? 0.2 : 0.8;
     taker.x = x - Math.sign(x || 1) * (kind === 'corner' ? off : 0) * (kind === 'goalkick' ? 1 : 1);
@@ -133,7 +136,7 @@ export class Sim {
     this.switchCd -= dt;
     this.requestPass = Math.max(0, this.requestPass - dt);
     const live = this.state === 'play' || this.state === 'restart' || this.state === 'kickoff';
-    for (const p of this.players) {
+    for (const p of this.on) {
       p.kickCd -= dt; p.stun = Math.max(0, p.stun - dt); p.skillT = Math.max(0, p.skillT - dt);
       if (p.act) { p.actT += dt; if (p.actT > p.act.dur) { p.act = null; } }
     }
@@ -143,9 +146,10 @@ export class Sim {
     } else if (this.state === 'goal') {
       this.updateCelebration(dt);
     } else {
-      for (const p of this.players) this.moveTo(p, p.x, p.z, dt, 0.4);
+      for (const p of this.on) this.moveTo(p, p.x, p.z, dt, 0.4);
     }
     this.integratePlayers(dt);
+    for (const p of this.players) if (p.off) this.park(p);
     this.updateBall(dt);
     // תוספת הזמן נקבעת בדקה האחרונה של כל מחצית לפי מה שקרה בה (שערים, VAR, פציעות, חילופים)
     const hi = this.half - 1;
@@ -167,7 +171,18 @@ export class Sim {
     b.owner = taker;
     // שאר השחקנים מתמקמים
     const userTakes = r.team === this.userTeam && taker === this.controlled;
-    const wait = userTakes ? 3.2 : r.kind === 'goalkick' ? 1.4 : 1.1;
+    const wait = userTakes ? (r.kind === 'penalty' ? 9 : 3.2) : r.kind === 'goalkick' ? 1.4 : r.kind === 'penalty' ? 2.2 : 1.1;
+    if (r.kind === 'penalty') {
+      this.placeForPenalty();
+      if (userTakes && r.t > 0.8 && input && (input.kickReleased || input.finessePressed)) { this.restartEnd = { kind: 'penalty', t: this.clock }; this.state = 'play'; this.restart = null; return; }
+      if (r.t > wait) {
+        this.restartEnd = { kind: 'penalty', t: this.clock }; this.state = 'play'; this.restart = null;
+        const d = this.dir(r.team);
+        const side = this.rng() < 0.5 ? -1 : 1;
+        this.shoot(taker, 0.78 + this.rng() * 0.15, { x: HALF_W * d, z: side * (1.6 + this.rng() * 1.6) }, false);
+      }
+      return;
+    }
     if (r.t > 0.6 && userTakes && input && (input.passPressed || input.kickReleased || input.heightPressed)) {
       this.restartEnd = { kind: r.kind, t: this.clock };
       this.state = 'play';
@@ -242,7 +257,7 @@ export class Sim {
   switchToNearest() {
     const b = this.ball;
     let best = null, bd = 1e9;
-    for (const p of this.players) {
+    for (const p of this.on) {
       if (p.team !== this.userTeam || p.isGK || p === this.controlled) continue;
       const d = len(p.x - b.x, p.z - b.z);
       if (d < bd) { bd = d; best = p; }
@@ -267,7 +282,7 @@ export class Sim {
     const px = b.x + b.vx * 0.35, pz = b.z + b.vz * 0.35;
     for (const team of [0, 1]) {
       let best = null, bd = 1e9, sec = null, sd = 1e9;
-      for (const p of this.players) {
+      for (const p of this.on) {
         if (p.team !== team || p.isGK) continue;
         if (this.fixedControl && p === this.controlled) continue;
         const d = len(p.x - px, p.z - pz);
@@ -275,7 +290,7 @@ export class Sim {
       }
       chasers[team] = best; seconds[team] = sec;
     }
-    for (const p of this.players) {
+    for (const p of this.on) {
       if (p === this.controlled && !this.fixedControl && p.userDriven) { p.userDriven = false; continue; }
       if (p === this.controlled && this.fixedControl && p.userDriven) { p.userDriven = false; continue; }
       p.userDriven = false;
@@ -371,6 +386,7 @@ export class Sim {
       if (p.team === this.userTeam && !this.fixedControl) this.setControlled(p);
     } else {
       p.kickCd = 0.22;
+      if (!p.isGK && this.checkFoul(p, carrier, false)) p.kickCd = 1.2;
     }
   }
 
@@ -380,14 +396,14 @@ export class Sim {
     const h = p.heading;
     p.vx = Math.sin(h) * 12.5; p.vz = Math.cos(h) * 12.5;
     p.tvx = p.vx; p.tvz = p.vz;
-    p.sliding = true;
+    p.sliding = true; p.slideFouled = false;
     this.emit('slide', { p });
   }
 
   aiCarrier(p, dt) {
     const b = this.ball;
     if (this.state === 'kickoff') {
-      if (this.stateT > 0.55 && (p.team !== this.userTeam || p !== this.controlled)) { this.state = 'play'; const t = this.players.find((q) => q.team === p.team && q.anchor); this.pass(p, t, false); }
+      if (this.stateT > 0.55 && (p.team !== this.userTeam || p !== this.controlled)) { this.state = 'play'; const t = this.on.find((q) => q.team === p.team && q.anchor && q !== p) || this.nearestMate(p); this.pass(p, t, false); }
       p.tvx = p.tvz = 0;
       return;
     }
@@ -404,7 +420,7 @@ export class Sim {
       return;
     }
     let nearOpp = 1e9, ahead = 1e9;
-    for (const q of this.players) {
+    for (const q of this.on) {
       if (q.team === p.team) continue;
       const dx = q.x - p.x, dz = q.z - p.z; const dd = len(dx, dz);
       nearOpp = Math.min(nearOpp, dd);
@@ -425,7 +441,7 @@ export class Sim {
       let passP = (pressured ? 0.38 : space ? 0.03 : 0.12) * st.keep;
       if ((p.role === 'D' || p.role === 'G') && p.x * d < -20) passP += 0.25; // מגינים מוסרים מהר יותר
       if (!pressured && this.rng() < 0.12 * st.direct) {
-        const runner = this.players.filter((q) => q.team === p.team && q.role === 'A' && (q.x - p.x) * d > 4 && (q.x - p.x) * d < 34 && q.x * d < HALF_W - 14)
+        const runner = this.on.filter((q) => q.team === p.team && q.role === 'A' && (q.x - p.x) * d > 4 && (q.x - p.x) * d < 34 && q.x * d < HALF_W - 14)
           .map((q) => ({ q, room: this.roomBehind(q) })).filter((o) => o.room > 7).sort((a, b) => b.room - a.room)[0];
         if (runner) { this.pass(p, runner.q, false, Math.min(9, runner.room - 2)); this.emit('through', { p }); return; }
       }
@@ -440,7 +456,7 @@ export class Sim {
     // כדרור לכיוון השער עם התחמקות
     let tx = gx - p.x, tz = (Math.abs(p.z) > 14 ? -p.z * 0.35 : -p.z * 0.1);
     let l = len(tx, tz); tx /= l; tz /= l;
-    for (const q of this.players) {
+    for (const q of this.on) {
       if (q.team === p.team) continue;
       const dx = p.x - q.x, dz = p.z - q.z; const dd = len(dx, dz);
       if (dd < 6 && dd > 0.01) { tx += (dx / dd) * (6 - dd) * 0.22; tz += (dz / dd) * (6 - dd) * 0.35; }
@@ -455,7 +471,7 @@ export class Sim {
     // כמה מרחב יש לרץ מאחורי קו ההגנה
     const d = this.dir(q.team);
     let m = 1e9;
-    for (const o of this.players) {
+    for (const o of this.on) {
       if (o.team === q.team) continue;
       const du = (o.x - q.x) * d;
       if (du > -1 && Math.abs(o.z - q.z) < 9) m = Math.min(m, du);
@@ -465,14 +481,14 @@ export class Sim {
 
   laneOpen(a, t) {
     let m = 1e9;
-    for (const q of this.players) if (q.team !== a.team) m = Math.min(m, segDist(q.x, q.z, a.x, a.z, t.x, t.z));
+    for (const q of this.on) if (q.team !== a.team) m = Math.min(m, segDist(q.x, q.z, a.x, a.z, t.x, t.z));
     return m;
   }
 
   bestPass(p, minProgress = 0) {
     const d = this.dir(p.team);
     let best = null, bs = -1e9;
-    for (const t of this.players) {
+    for (const t of this.on) {
       if (t.team !== p.team || t === p) continue;
       const dist = len(t.x - p.x, t.z - p.z);
       if (dist < 6 || dist > 48) continue;
@@ -480,7 +496,7 @@ export class Sim {
       if (prog < minProgress - 0.6 && !t.isGK) continue;
       const lane = this.laneOpen(p, t);
       let open = 1e9;
-      for (const q of this.players) if (q.team !== p.team) open = Math.min(open, len(q.x - t.x, q.z - t.z));
+      for (const q of this.on) if (q.team !== p.team) open = Math.min(open, len(q.x - t.x, q.z - t.z));
       let s = prog * 2.4 + Math.min(lane, 6) * 0.5 + Math.min(open, 8) * 0.35 - dist / 45 + this.rng() * 0.5;
       if (lane < 1.6) s -= 4;
       if (t.isGK) s -= 2.5;
@@ -492,7 +508,7 @@ export class Sim {
 
   nearestMate(p) {
     let best = null, bd = 1e9;
-    for (const t of this.players) { if (t.team !== p.team || t === p) continue; const dd = len(t.x - p.x, t.z - p.z); if (dd < bd) { bd = dd; best = t; } }
+    for (const t of this.on) { if (t.team !== p.team || t === p) continue; const dd = len(t.x - p.x, t.z - p.z); if (dd < bd) { bd = dd; best = t; } }
     return best;
   }
 
@@ -502,7 +518,7 @@ export class Sim {
     if (!dx && !dz) { dx = Math.sin(p.heading); dz = Math.cos(p.heading); }
     const l = len(dx, dz) || 1; dx /= l; dz /= l;
     let best = null, bs = -1e9;
-    for (const t of this.players) {
+    for (const t of this.on) {
       if (t.team !== p.team || t === p) continue;
       const vx = t.x - p.x, vz = t.z - p.z; const dist = len(vx, vz) || 1;
       const cos = (vx * dx + vz * dz) / dist;
@@ -564,7 +580,7 @@ export class Sim {
     const re = this.restartEnd;
     if (re && this.clock - re.t < 0.6 && ['throw', 'goalkick', 'corner'].includes(re.kind)) return null;
     const d = this.dir(p.team);
-    const defs = this.players.filter((q) => q.team !== p.team).map((q) => q.x * d).sort((a, b) => b - a);
+    const defs = this.on.filter((q) => q.team !== p.team).map((q) => q.x * d).sort((a, b) => b - a);
     const second = defs[1] ?? -HALF_W;
     const line = Math.max(second, p.x * d, 0);
     const margin = t.x * d - line;
@@ -573,7 +589,7 @@ export class Sim {
 
   cross(p) {
     const d = this.dir(p.team);
-    const mates = this.players.filter((q) => q.team === p.team && q !== p && !q.isGK && q.x * d > 30);
+    const mates = this.on.filter((q) => q.team === p.team && q !== p && !q.isGK && q.x * d > 30);
     const t = mates.sort((a, b) => Math.abs(a.z) - Math.abs(b.z))[0];
     if (t) this.pass(p, t, true);
     else { const tgt = { x: (HALF_W - 9) * d, z: 0, vx: 0, vz: 0, team: p.team }; this.pass(p, tgt, true); this.ball.passTarget = null; }
@@ -676,7 +692,7 @@ export class Sim {
 
   // ---------- שוער ----------
   planSave(gkTeam) {
-    const gk = this.players.find((p) => p.team === gkTeam && p.isGK);
+    const gk = this.on.find((p) => p.team === gkTeam && p.isGK);
     const b = this.ball;
     const gx = -HALF_W * this.dir(gkTeam);
     if (!gk || Math.sign(b.vx) !== Math.sign(gx)) return;
@@ -770,7 +786,7 @@ export class Sim {
 
   // ---------- תנועה ----------
   integratePlayers(dt) {
-    for (const p of this.players) {
+    for (const p of this.on) {
       if (p.tvx === undefined) { p.tvx = 0; p.tvz = 0; }
       const accel = p.act && p.act.type === 'slide' ? 1.6 : p.isGK && p.dive ? 16 : 7.5;
       const k = Math.min(1, dt * accel);
@@ -789,8 +805,8 @@ export class Sim {
       if (!p.sprinting) p.stamina = Math.min(100, p.stamina + dt * 0.35);
     }
     // הפרדה בין שחקנים
-    for (let i = 0; i < this.players.length; i++) for (let j = i + 1; j < this.players.length; j++) {
-      const a = this.players[i], c = this.players[j];
+    for (let i = 0; i < this.on.length; i++) for (let j = i + 1; j < this.on.length; j++) {
+      const a = this.on[i], c = this.on[j];
       const dx = c.x - a.x, dz = c.z - a.z; const d = len(dx, dz);
       if (d < 0.95 && d > 0.001) { const push = (0.95 - d) * 0.5; a.x -= (dx / d) * push; a.z -= (dz / d) * push; c.x += (dx / d) * push; c.z += (dz / d) * push; }
     }
@@ -810,7 +826,7 @@ export class Sim {
         b.noTouch = carrier; b.noTouchT = 0.6;
         this.stats[p.id].tackles++;
         this.emit('tackle', { p, from: carrier, slide: true });
-      }
+      } else if (!p.slideFouled) { p.slideFouled = true; this.checkFoul(p, carrier, true); }
     } else if (!b.owner) {
       b.vx = p.vx * 1.1; b.vz = p.vz * 1.1; b.vy = 0.5; b.lastTeam = p.team; b.noTouch = p; b.noTouchT = 0.3;
     }
@@ -899,7 +915,7 @@ export class Sim {
   onPost(s) {
     const b = this.ball;
     if (b.shot) { this.emit('post', { team: b.shot.team }); b.shot = null; }
-    const gk = this.players.find((p) => p.isGK && this.dir(p.team) === -s);
+    const gk = this.on.find((p) => p.isGK && this.dir(p.team) === -s);
     if (gk) gk.dive = null;
   }
 
@@ -921,7 +937,7 @@ export class Sim {
     if (!this.maxBehind) this.maxBehind = [0, 0];
     this.maxBehind[1 - team] = Math.max(this.maxBehind[1 - team], this.score[team] - this.score[1 - team]);
     const b = this.ball;
-    const scorer = b.lastKicker && b.lastKicker.team === team ? b.lastKicker : this.players.filter((p) => p.team === team && !p.isGK).sort((a, c) => len(a.x - b.x, a.z - b.z) - len(c.x - b.x, c.z - b.z))[0];
+    const scorer = b.lastKicker && b.lastKicker.team === team ? b.lastKicker : this.on.filter((p) => p.team === team && !p.isGK).sort((a, c) => len(a.x - b.x, a.z - b.z) - len(c.x - b.x, c.z - b.z))[0];
     const own = b.lastKicker && b.lastKicker.team !== team;
     if (!own && scorer) this.stats[scorer.id].goals++;
     const passer = b.lastPasser && b.lastPasser.team === team && b.lastPasser !== scorer && this.clock - (b.lastPassT || -99) < 8 ? b.lastPasser : null;
@@ -929,7 +945,7 @@ export class Sim {
     this.goalInfo = { team, scorer, passer, own, side, z: b.z, y: b.y, varCheck: review || null };
     this.state = 'goal'; this.stateT = 0;
     b.shot = null; b.passTarget = null;
-    for (const p of this.players) { p.dive = null; p.celebrate = null; }
+    for (const p of this.on) { p.dive = null; p.celebrate = null; }
     if (scorer) {
       const cornerZ = Math.sign(scorer.z || 1) * (HALF_D - 3);
       scorer.celebrate = { tx: side * (HALF_W - 6), tz: cornerZ, phase: 'run' };
@@ -946,7 +962,7 @@ export class Sim {
 
   updateCelebration(dt) {
     const gi = this.goalInfo;
-    for (const p of this.players) {
+    for (const p of this.on) {
       if (p.celebrate) {
         const c = p.celebrate;
         const d = len(c.tx - p.x, c.tz - p.z);
@@ -991,7 +1007,7 @@ export class Sim {
     if (b.owner || b.y > 1.5) return;
     const bs = len(b.vx, b.vz);
     let best = null, bd = 1e9;
-    for (const p of this.players) {
+    for (const p of this.on) {
       if (p === b.noTouch || p.stun > 0) continue;
       if (p === b.leadOf && this.clock < b.leadUntil) continue;
       if (p.isGK && p.dive) continue;
@@ -1028,7 +1044,7 @@ export class Sim {
   // ---------- חילופים ----------
   substitute(slotIdx, benchData) {
     const p = this.players.find((q) => q.team === this.userTeam && q.slot === slotIdx);
-    if (!p || this.subsUsed >= 5) return null;
+    if (!p || p.off || this.subsUsed >= 5) return null;
     const old = p.data;
     p.data = benchData; p.pos = benchData.pos === 'GK' ? 'GK' : p.pos; p.isGK = p.slot === 0;
     p.stamina = benchData.stamina ?? 100;
@@ -1058,3 +1074,96 @@ export function clockLabel(s) {
   if (s.half === 2 && m >= 90) return `90+${Math.max(1, Math.ceil(m - 90))}'`;
   return `${Math.floor(m)}'`;
 }
+
+// השחקנים שעל המגרש (בלי מי שהורחק)
+Object.defineProperty(Sim.prototype, 'on', { get() { return this._on || this.players; } });
+
+// ---------- עבירות, כרטיסים ופנדלים ----------
+// עבירה נקבעת לפי המגע: מאחור, במהירות, או גלישה שפספסה את הכדור ופגעה בשחקן
+Sim.prototype.inBox = function (team, x, z) {
+  // ברחבה של הקבוצה team (השער שהיא מגינה עליו)
+  const gx = -HALF_W * this.dir(team);
+  return Math.abs(x - gx) < 20.1 && Math.abs(z) < 24.55 && Math.sign(x || 1) === Math.sign(gx);
+};
+Sim.prototype.checkFoul = function (p, carrier, slide) {
+  if (this.state !== 'play' || !carrier || carrier.team === p.team || p.isGK) return false;
+  const d = len(p.x - carrier.x, p.z - carrier.z);
+  if (d > (slide ? 1.3 : 1.45)) return false;
+  const hx = Math.sin(carrier.heading), hz = Math.cos(carrier.heading);
+  const tx = (p.x - carrier.x) / Math.max(d, 0.01), tz = (p.z - carrier.z) / Math.max(d, 0.01);
+  const behind = Math.max(0, -(hx * tx + hz * tz));
+  const sp = Math.min(1, p.speed / 7);
+  const def = this.stat(p, 4) / 99;
+  // גלישה שלא נגעה בכדור ופגעה בשחקן היא תמיד עבירה. תיקול רגיל: רק מאחור או בכוח
+  let foul = slide ? true : behind > 0.45 && this.rng() < 0.6 * behind * (1.3 - def);
+  if (!foul && !slide && sp > 0.75 && this.rng() < 0.12) foul = true;
+  if (!foul) return false;
+  this.callFoul(p, carrier, { behind, sp, slide });
+  return true;
+};
+Sim.prototype.callFoul = function (p, victim, f) {
+  this.fouls[p.team]++;
+  this.addStoppage(0.25);
+  const x = victim.x, z = victim.z;
+  // הרחקה: מניעת הזדמנות ודאית (המגן האחרון, קרוב לשער ובדרך אליו)
+  const dv = this.dir(victim.team);
+  const goalDist = len(HALF_W * dv - x, z);
+  const lastMan = !this.on.some((q) => q.team === p.team && !q.isGK && q !== p && (q.x - x) * dv > 0);
+  const dogso = goalDist < 36 && lastMan && (victim.heading ? Math.cos(victim.heading - (dv > 0 ? Math.PI / 2 : -Math.PI / 2)) > 0 : true);
+  const sev = 0.45 * f.behind + 0.35 * f.sp + (f.slide ? 0.22 : 0) + this.rng() * 0.18;
+  let card = null;
+  if (dogso && !this.inBox(p.team, x, z)) card = 'red';
+  else if (sev > 0.84 || (dogso && this.inBox(p.team, x, z))) card = 'yellow';
+  if (sev > 1.12) card = 'red';
+  if (card === 'yellow' && p.yellow) card = 'second';
+  if (card === 'yellow') p.yellow = true;
+  victim.stun = Math.max(victim.stun, 0.9); victim.act = { type: 'stumble', dur: 0.7 }; victim.actT = 0;
+  const pen = this.inBox(p.team, x, z);
+  this.emit('foul', { p, victim, x, z, penalty: pen, card, dogso });
+  if (card) {
+    this.cards.push({ id: p.id, team: p.team, color: card === 'yellow' ? 'yellow' : 'red', second: card === 'second', min: Math.floor(this.min), pid: p.data && p.data.id });
+    this.emit('card', { p, color: card === 'yellow' ? 'yellow' : 'red', second: card === 'second', dogso });
+    if (card !== 'yellow') this.sendOff(p);
+  }
+  if (pen) this.beginPenalty(victim.team);
+  else {
+    // בעיטה חופשית במקום העבירה, לפחות מטר מהקו
+    const fx = Math.max(-HALF_W + 1, Math.min(HALF_W - 1, x)), fz = Math.max(-HALF_D + 1, Math.min(HALF_D - 1, z));
+    this.beginRestart('freekick', victim.team, fx, fz);
+  }
+};
+Sim.prototype.sendOff = function (p) {
+  p.off = true;
+  if (this.ball.owner === p) this.ball.owner = null;
+  this._on = this.players.filter((q) => !q.off);
+  this.park(p);
+  if (this.controlled === p) {
+    const mates = this.on.filter((q) => q.team === p.team && !q.isGK);
+    if (mates.length) this.setControlled(mates.reduce((a, b) => (len(a.x - this.ball.x, a.z - this.ball.z) < len(b.x - this.ball.x, b.z - this.ball.z) ? a : b)));
+  }
+};
+Sim.prototype.park = function (p) { p.x = (p.team ? 1 : -1) * 4 * 0 + (p.team ? 6 : -6); p.z = -HALF_D - 3.2; p.vx = p.vz = p.tvx = p.tvz = 0; p.speed = 0; };
+Sim.prototype.beginPenalty = function (team) {
+  const d = this.dir(team);
+  const spotX = (HALF_W - 13.4) * d;
+  this.beginRestart('penalty', team, spotX, 0);
+  const r = this.restart;
+  const taker = this.on.filter((q) => q.team === team && !q.isGK).sort((a, b) => this.stat(b, 1) - this.stat(a, 1))[0] || r.taker;
+  r.taker = taker; this.ball.owner = taker;
+  taker.x = spotX - d * 0.7; taker.z = 0; taker.heading = d > 0 ? Math.PI / 2 : -Math.PI / 2;
+  if (team === this.userTeam && !this.fixedControl) this.setControlled(taker);
+  this.placeForPenalty();
+  this.emit('penalty', { team, taker });
+};
+Sim.prototype.placeForPenalty = function () {
+  const r = this.restart;
+  if (!r || r.kind !== 'penalty') return;
+  const d = this.dir(r.team);
+  const gk = this.on.find((q) => q.team !== r.team && q.isGK);
+  if (gk) { gk.x = HALF_W * d - d * 0.4; gk.z = Math.max(-1, Math.min(1, gk.z)); gk.vx = gk.vz = 0; }
+  for (const q of this.on) {
+    if (q === r.taker || q === gk) continue;
+    const lim = HALF_W - 22.5;
+    if (q.x * d > lim) { q.x = lim * d; q.vx = 0; q.tvx = 0; }
+  }
+};

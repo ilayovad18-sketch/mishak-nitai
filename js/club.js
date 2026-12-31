@@ -74,14 +74,14 @@ export function injuryLabel(p) { return p.injured ? `פצוע עוד ${p.injured
 function swapOutOfLineup(club, p) {
   const i = club.lineup.indexOf(p.id);
   if (i < 0) return;
-  const bench = club.players.filter((q) => !club.lineup.includes(q.id) && !q.injured && !q.isUser && !q.onLoan);
+  const bench = club.players.filter((q) => !club.lineup.includes(q.id) && !q.injured && !q.suspended && !q.isUser && !q.onLoan);
   const gk = p.pos === 'GK';
   bench.sort((a, b) => ((b.pos === 'GK') === gk) - ((a.pos === 'GK') === gk) || (b.pos === p.pos) - (a.pos === p.pos) || b.ovr - a.ovr);
   if (bench[0]) club.lineup[i] = bench[0].id;
 }
 
 export function clearInjuredFromLineup(club) {
-  for (const p of lineupPlayers(club)) if (p.injured && !p.isUser) swapOutOfLineup(club, p);
+  for (const p of lineupPlayers(club)) if ((p.injured || p.suspended) && !p.isUser) swapOutOfLineup(club, p);
 }
 
 // אחרי כל משחק של המשתמש: מי שהחלים חוזר, ולפעמים מישהו נפצע
