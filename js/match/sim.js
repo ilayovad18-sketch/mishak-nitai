@@ -135,7 +135,7 @@ export class Sim {
   step(dt, input, input2 = null) {
     this.stateT += dt;
     if (this.state === 'play' || this.state === 'restart' || this.state === 'kickoff') {
-      if (this.state === 'play') { this.clock += dt; this.min += dt * this.rate; }
+      if (this.state === 'play' && !this.noClock) { this.clock += dt; this.min += dt * this.rate; }
       if (this.ball.owner) this.possTime[this.ball.owner.team] += dt;
     }
     if (this.state === 'kickoff' && this.stateT > 0.9) this.state = 'play';
@@ -160,6 +160,7 @@ export class Sim {
     this.integratePlayers(dt);
     for (const p of this.players) if (p.off) this.park(p);
     this.updateBall(dt);
+    if (this.kickMode) this.watchKick(dt);
     // תוספת הזמן נקבעת בדקה האחרונה של כל מחצית לפי מה שקרה בה (שערים, VAR, פציעות, חילופים)
     const hi = this.half - 1;
     if (this.state === 'play' && this.added[hi] == null && this.min >= (hi ? 89 : 44)) {
@@ -287,6 +288,16 @@ export class Sim {
   updateAI(dt) {
     const b = this.ball;
     const possTeam = b.owner ? b.owner.team : null;
+    this.runCheck = (this.runCheck || 0) - dt;
+    if (this.runCheck <= 0 && this.state === 'play' && b.owner && this.isCtrl(b.owner)) {
+      this.runCheck = 1.2;
+      const team = b.owner.team, d = this.dir(team);
+      if (!this.on.some((q) => q.team === team && q.runUntil > this.clock) && this.rng() < 0.6) {
+        const cands = this.on.filter((q) => q.team === team && q !== b.owner && !q.isGK && (q.role === 'A' || q.wide) && (q.x - b.owner.x) * d > -6);
+        const pick = cands.sort((x, y) => this.roomBehind(y) - this.roomBehind(x))[0];
+        if (pick) { pick.runUntil = this.clock + 2.6; pick.runStart = this.clock; this.emit('run', { p: pick }); }
+      }
+    }
     // מי רודף אחרי הכדור בכל קבוצה
     const chasers = [null, null], seconds = [null, null];
     const px = b.x + b.vx * 0.35, pz = b.z + b.vz * 0.35;
@@ -345,13 +356,21 @@ export class Sim {
   shapeTarget(p, possTeam) {
     const b = this.ball;
     const d = this.dir(p.team);
-    const [bu, bv] = this.forms[p.team].shape[p.slot];
+    let [bu, bv] = this.forms[p.team].shape[p.slot];
     const ballU = b.x * d;
     const poss = possTeam === p.team;
     const line = p.team === this.userTeam ? this.tactics.line * 5 : 0;
-    let shift = clamp(ballU * 0.6 + (poss ? 13 : -6) + line, -22, 36);
+    // מצב משחק: -1 הגנתי, 0 מאוזן, 1 התקפי (לקבוצה של המשתמש)
+    const mental = p.team === this.userTeam ? (this.tactics.mental || 0) : 0;
+    let shift = clamp(ballU * 0.6 + (poss ? 13 : -6) + line + mental * 6, -24, 38);
     let u = bu + shift;
     if (poss && p.role === 'A') u = Math.max(u + 6, ballU + 11 + Math.sin(this.clock * 0.7 + p.slot) * 5);
+    // ריצה לעומק: יוצא מעבר לקו ההגנה של היריב ומבקש את הכדור
+    if (poss && p.runUntil > this.clock) {
+      const lastDef = Math.max(...this.on.filter((q) => q.team !== p.team && !q.isGK).map((q) => q.x * d));
+      u = Math.max(u, Math.min(HALF_W - 8, lastDef - 1.2 + (this.clock - p.runStart) * 4.5));
+      bv = clamp(bv, -16, 16);
+    }
     if (poss && p.role === 'M') u = Math.max(u, ballU - 4 + (p.anchor ? -6 : 3));
     if (poss && p.wide) u += 6;
     if (!poss && (p.role === 'D' || p.role === 'G')) u = Math.min(u, ballU - 3);
@@ -365,7 +384,9 @@ export class Sim {
 
   aiShape(p, dt, possTeam) {
     const [tx, tz] = this.shapeTarget(p, possTeam);
-    this.moveTo(p, tx, tz, dt, 0.72);
+    const running = p.runUntil > this.clock && possTeam === p.team;
+    this.moveTo(p, tx, tz, dt, running ? 1.05 : 0.72, running);
+    if (running) p.emote = 'call'; else if (p.emote === 'call') p.emote = null;
     // בקשת פס לשחקן המשתמש בקריירת שחקן
   }
 
@@ -939,6 +960,7 @@ export class Sim {
   scoreGoal(side) {
     // side: באיזה קצה הכדור נכנס. הקבוצה שתוקפת לכיוון הזה מקבלת שער
     const team = side === 1 ? 0 : 1;
+    if (this.kickMode) { this.endKick(team === this.kickMode.team ? 'goal' : 'miss'); return; }
     const vp = this.varPending; this.varPending = null;
     const review = vp && vp.team === team && this.clock - vp.t < 15 ? vp : null;
     if (review && review.offside) {
@@ -999,6 +1021,7 @@ export class Sim {
   checkBounds() {
     const b = this.ball;
     if (this.state !== 'play') return;
+    if (this.kickMode && (Math.abs(b.z) > HALF_D + BALL_R || Math.abs(b.x) > HALF_W + BALL_R)) { this.endKick('miss'); return; }
     if (Math.abs(b.z) > HALF_D + BALL_R) {
       const team = b.lastTeam === 0 ? 1 : 0;
       this.emit('out', { kind: 'throw' });
@@ -1164,12 +1187,12 @@ Sim.prototype.sendOff = function (p) {
   }
 };
 Sim.prototype.park = function (p) { p.x = (p.team ? 1 : -1) * 4 * 0 + (p.team ? 6 : -6); p.z = -HALF_D - 3.2; p.vx = p.vz = p.tvx = p.tvz = 0; p.speed = 0; };
-Sim.prototype.beginPenalty = function (team) {
+Sim.prototype.beginPenalty = function (team, forced = null) {
   const d = this.dir(team);
   const spotX = (HALF_W - 13.4) * d;
   this.beginRestart('penalty', team, spotX, 0);
   const r = this.restart;
-  const taker = this.on.filter((q) => q.team === team && !q.isGK).sort((a, b) => this.stat(b, 1) - this.stat(a, 1))[0] || r.taker;
+  const taker = forced || this.on.filter((q) => q.team === team && !q.isGK).sort((a, b) => this.stat(b, 1) - this.stat(a, 1))[0] || r.taker;
   r.taker = taker; this.ball.owner = taker;
   taker.x = spotX - d * 0.7; taker.z = 0; taker.heading = d > 0 ? Math.PI / 2 : -Math.PI / 2;
   if (this.humanTeams.includes(team) && !this.fixedControl) this.setControlled(taker);
@@ -1232,4 +1255,34 @@ Sim.prototype.asTeam = function (team, fn) {
   const save = this.userTeam;
   this.userTeam = team;
   try { fn(); } finally { this.userTeam = save; }
+};
+
+// ---------- בעיטה בודדת: פנדלים בדו קרב ותרגילים במגרש האימונים ----------
+Sim.prototype.endKick = function (result) {
+  const k = this.kickMode;
+  if (!k || k.result) return;
+  k.result = result;
+  const b = this.ball; b.shot = null; b.passTarget = null;
+  this.state = 'kickdone'; this.stateT = 0;
+  this.emit('kickdone', { result, team: k.team });
+};
+// נקרא בכל צעד: עצירה של הכדור או הצלה של השוער מסיימות את הבעיטה
+Sim.prototype.watchKick = function (dt) {
+  const k = this.kickMode;
+  if (!k || k.result || this.state !== 'play') return;
+  k.t = (k.t || 0) + dt;
+  const b = this.ball;
+  if (b.owner && b.owner.team !== k.team) { this.endKick('saved'); return; }
+  if (b.owner && b.owner.team === k.team && k.t > 1.2 && k.oneTouch) { this.endKick('miss'); return; }
+  if (!b.owner && len(b.vx, b.vz) < 0.6 && k.t > 1.4) { this.endKick('miss'); return; }
+  if (k.t > 6) this.endKick('miss');
+};
+// החלפת מערך תוך כדי משחק
+Sim.prototype.setFormation = function (team, key) {
+  const F = formationOf(key);
+  this.forms[team] = F;
+  for (const p of this.players) {
+    if (p.team !== team) continue;
+    p.role = F.role[p.slot]; p.anchor = F.anchor === p.slot; p.wide = F.wide.includes(p.slot); p.taker = F.taker === p.slot;
+  }
 };

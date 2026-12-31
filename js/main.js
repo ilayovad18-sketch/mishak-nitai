@@ -171,7 +171,14 @@ function showTraining() {
   const md = openModal(`<h2>🎯 מגרש אימונים</h2><p class="muted" style="text-align:center">המקשים במשחק. אחרי זה משחק אימון קצר נגד קבוצה חלשה, בלי טקס ובלי לחץ.</p>
     <div class="keys-grid">${keys.map(([k, v]) => `<div><kbd>${escapeHtml(k)}</kbd><span>${escapeHtml(v)}</span></div>`).join('')}</div>
     <div class="row" style="justify-content:center;gap:10px;margin-top:12px"><label class="f" style="width:auto">מתאמן עם<select id="tr-club">${CLUB_TEMPLATES.slice().sort((a, b) => b.strength - a.strength).map((c) => `<option value="${escapeHtml(c.name)}" ${(loadProfile().lastTeam || 'מכבי תל אביב') === c.name ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select></label>
-    <button class="btn btn-primary btn-lg" id="tr-go">▶ למשחק אימון</button></div>`);
+    <button class="btn btn-primary btn-lg" id="tr-go">▶ למשחק אימון</button></div>
+    <div class="tr-drills"><b>או תרגול לבד מול שוער:</b><div class="row" style="gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn btn-gold" data-drill="shoot">🎯 בעיטות לשער</button><button class="btn btn-gold" data-drill="freekick">🚩 בעיטות חופשיות</button><button class="btn btn-gold" data-drill="penalty">⚽ פנדלים</button></div><p class="muted" style="margin:4px 0 0;font-size:12.5px;text-align:center">10 ניסיונות בכל סבב. בבעיטות חופשיות קו צהוב מראה את הכיוון והגובה.</p></div>`);
+  md.m.querySelectorAll('[data-drill]').forEach((b) => (b.onclick = () => {
+    const h = md.m.querySelector('#tr-club').value;
+    const weak = CLUB_TEMPLATES.slice().sort((a, c) => a.strength - c.strength).find((c) => c.name !== h);
+    md.close();
+    startQuick({ h, a: weak.name, side: 'home', ceremony: false, training: true, drill: b.dataset.drill });
+  }));
   md.m.querySelector('#tr-go').onclick = () => {
     const h = md.m.querySelector('#tr-club').value;
     const weak = CLUB_TEMPLATES.slice().sort((a, b) => a.strength - b.strength).find((c) => c.name !== h);
@@ -585,7 +592,7 @@ function startQuick(q, after = null) {
   if (q.stad) { const t = CLUB_TEMPLATES.find((c) => c.name === q.stad); if (t) { H.stadium = t.stadium; H.capacity = t.capacity; } }
   const qc = { id: 'quick', quick: true, mode: 'manager', name: 'אני', clubs: { [H.name]: H, [A.name]: A }, club: mine.name, league: mine.league, difficulty: settings.difficulty, commentary: settings.commentary, selectedKit: q.kit && q.kit.startsWith('sp:') ? q.kit : q.kit === 'away' ? 'away' : 'home', opponentKit: 'auto', look: { skin: 'tan', hair: 'short', boots: '#22c55e' } };
   if (q.training) opp.players.forEach((p) => { p.ovr = Math.max(40, p.ovr - 12); p.stats = p.stats.map((x) => Math.max(30, x - 12)); });
-  const fx = { opponent: opp.name, home: q.side === 'home', comp: 'friendly', compLabel: q.cup ? q.cup.label : q.training ? 'משחק אימון' : 'משחק ידידות', day: 1 + Math.floor(Math.random() * 300), knockout: !!q.cup, weather: q.weather || 'auto', time: q.time || 'auto', twoPlayer: !!q.two };
+  const fx = { opponent: opp.name, home: q.side === 'home', comp: 'friendly', compLabel: q.cup ? q.cup.label : q.training ? 'משחק אימון' : 'משחק ידידות', day: 1 + Math.floor(Math.random() * 300), knockout: !!q.cup, weather: q.weather || 'auto', time: q.time || 'auto', twoPlayer: !!q.two, drill: q.drill || null };
   playQuick(qc, fx, q, after);
 }
 
@@ -611,6 +618,7 @@ async function playQuick(qc, fx, q, after = null) {
         matchRunning = false; if (musicWanted && settings.sound) startMenuMusic();
         if (after) { after(res); return; }
         startBackdrop();
+        if (res.drill) { toast(`סיום האימון: ${res.drill.goals} שערים מתוך ${res.drill.total}`, 'ok'); showTraining(); return; }
         if (res.aborted) { toast('יצאת מהמשחק'); return; }
         { const mine = qc.clubs[qc.club], op = qc.clubs[fx.opponent];
           const award = recordMatch({ my: res.my, op: res.op, hs: fx.home ? res.my : res.op, as: fx.home ? res.op : res.my, homeName: fx.home ? qc.club : fx.opponent, awayName: fx.home ? fx.opponent : qc.club, mineName: qc.club, kind: q.training ? 'training' : 'quick', league: mine.league, myStrength: mine.strength, oppStrength: op.strength });

@@ -328,6 +328,7 @@ export class PlayerModel {
       else if (e === 'cheer') { const c = Math.abs(Math.sin(t * 7)); P.lsx = -2.85; P.lsz = -0.35; P.rsx = -2.85; P.rsz = 0.35; P.lex = -0.25; P.rex = -0.25; P.bpy += c * 0.32; P.lkx = 0.3 + c * 0.4; P.rkx = P.lkx; P.hx = -0.25; }
       else if (e === 'hands-hips') { P.lsx = 0.15; P.lsz = -0.75; P.rsx = 0.15; P.rsz = 0.75; P.lex = -1.55; P.rex = -1.55; P.hx = 0.12; }
       else if (e === 'point') { P.rsx = -1.55; P.rsz = 0.2; P.rex = -0.05; P.ty = 0.3; }
+      else if (e === 'call') { P.rsx = -2.9; P.rsz = 0.3; P.rex = -0.1; P.hx = -0.15; }
       else if (e === 'shout') { P.rsx = -1.3; P.rsz = 0.5; P.rex = -1.0; P.lsx = -0.3; P.hx = -0.1; }
       else if (e === 'anthem') { P.rsx = -0.4; P.rsy = -0.9; P.rsz = -0.05; P.rex = -2.0; P.lsx = 0.05; P.lsz = -0.05; P.lex = -0.1; P.hx = -0.08; P.bx = 0; P.lkx = 0.03; P.rkx = 0.03; P.lhx = 0; P.rhx = 0; }
       else if (e === 'arms-behind') { P.lsx = 0.35; P.rsx = 0.35; P.lsz = 0.15; P.rsz = -0.15; P.lex = -1.1; P.rex = -1.1; P.bx = 0; }
