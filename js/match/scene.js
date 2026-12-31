@@ -221,13 +221,19 @@ export function buildStadium(scene, { quality = 'high', homeColor = '#22c55e', a
         fansData.push({ grp, x: -s.len / 2 + i * spacing + (Math.random() - 0.5) * 0.3, y: 1.2 + t * 1.2 + 0.4, z: -t * 2.2 + (Math.random() - 0.5) * 0.4, c: (s.rot === Math.PI / 2 && i > n * 0.25 && i < n * 0.75 && Math.random() < 0.8 ? awayFanCols[Math.floor(Math.random() * awayFanCols.length)] : Math.random() < 0.62 ? homeFanCols[Math.floor(Math.random() * homeFanCols.length)] : fanColors[Math.floor(Math.random() * fanColors.length)]), skin: skinTones[Math.floor(Math.random() * skinTones.length)], hs: 0.88 + Math.random() * 0.24, ph: Math.random() * 6.28, along: i / n, scarf: Math.random() < (low ? 0.12 : 0.3) });
       }
     }
+    // היציע הקרוב למצלמה (rot = PI) בלי גג ובלי קיר אחורי: המצלמה של השידור יושבת מעליו,
+    // והגג או הקיר היו מסתירים את המגרש. כמו בשידור טלוויזיה, רואים רק את השורות הראשונות שלו
+    const near = s.rot === Math.PI;
+    s.near = near;
     // גג (באצטדיונים קטנים רק ליציע המרכזי)
-    if (cap >= 16000 || s.rot === 0 || s.rot === Math.PI) {
+    if (!near && (cap >= 16000 || s.rot === 0)) {
     const roof = new THREE.Mesh(new THREE.BoxGeometry(s.len + 6, 0.6, tiers * 2.2 + 8), new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.6, metalness: 0.4 }));
     roof.position.set(0, tiers * 1.2 + 9, -(tiers * 2.2) / 2 + 1); grp.add(roof);
     }
-    const back = new THREE.Mesh(new THREE.BoxGeometry(s.len + 6, tiers * 1.2 + 9, 0.6), standMat);
-    back.position.set(0, (tiers * 1.2 + 9) / 2, -tiers * 2.2 - 0.8); grp.add(back);
+    if (!near) {
+      const back = new THREE.Mesh(new THREE.BoxGeometry(s.len + 6, tiers * 1.2 + 9, 0.6), standMat);
+      back.position.set(0, (tiers * 1.2 + 9) / 2, -tiers * 2.2 - 0.8); grp.add(back);
+    }
     // שלטי לד
     scene.add(grp);
     s.grp = grp;
