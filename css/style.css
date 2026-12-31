@@ -1404,3 +1404,6 @@ img, svg, canvas, video { max-width: 100%; }
   .mode-card:not(.big) .mode-txt span { font-size: 11.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .mode-card:not(.big) .mode-tag { font-size: 10px; letter-spacing: 1px; }
 }
+/* מסך פתיחה ארוך (למשל הבית בטלפון): מתחיל מלמעלה ונגלל, במקום שהחלק העליון ייחתך */
+#entry { place-items: start center; }
+#entry > * { margin-block: auto; }
