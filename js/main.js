@@ -799,3 +799,8 @@ function boot() {
   window.addEventListener('keydown', unlock, { once: true });
 }
 boot();
+// התקנה כאפליקציה: רק כשהמשחק רץ מהכתובת שלו (GitHub Pages או מחשב מקומי), לא בתוך claude.ai
+try {
+  const h = location.hostname;
+  if ('serviceWorker' in navigator && (h.endsWith('github.io') || h === 'localhost' || h === '127.0.0.1')) navigator.serviceWorker.register('./sw.js').catch(() => null);
+} catch (e) { /* ignore */ }
