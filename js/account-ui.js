@@ -30,6 +30,7 @@ function xpBar(p) {
 export function showAuth(entry, { onDone, logoSvg = '' } = {}) {
   let tab = 'login';
   let online = null;
+  let needCode = false, saved = { u: '', p: '' };
   const teams = CLUB_TEMPLATES.slice().sort((a, b) => a.name.localeCompare(b.name, 'he'));
   const draw = (msg = '', kind = 'err') => {
     entry.innerHTML = `<div id="entry-bg"></div><div class="home-vignette"></div>
@@ -42,8 +43,10 @@ export function showAuth(entry, { onDone, logoSvg = '' } = {}) {
           <button role="tab" class="${tab === 'register' ? 'on' : ''}" data-tab="register" aria-selected="${tab === 'register'}">משתמש חדש</button>
         </div>
         <form class="auth-form" autocomplete="on" novalidate>
+          ${needCode ? `<p style="margin:0">🔐 בחשבון הזה יש אימות דו-שלבי. כתוב את הקוד בן 6 הספרות מאפליקציית האימות.</p>
+          <label class="f">קוד אימות<input id="au-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" dir="ltr" pattern="[0-9]{6}" required></label>` : `
           <label class="f">שם משתמש<input id="au-user" name="username" autocomplete="username" dir="auto" maxlength="16" required placeholder="לדוגמה: nitai_10"></label>
-          <label class="f">סיסמה<input id="au-pass" name="password" type="password" autocomplete="${tab === 'login' ? 'current-password' : 'new-password'}" minlength="6" required></label>
+          <label class="f">סיסמה<input id="au-pass" name="password" type="password" autocomplete="${tab === 'login' ? 'current-password' : 'new-password'}" minlength="6" required></label>`}
           ${tab === 'register' ? `
           <label class="f">סיסמה שוב<input id="au-pass2" type="password" autocomplete="new-password" minlength="6" required></label>
           <label class="f">השם שיוצג לאחרים<input id="au-name" maxlength="24" dir="auto" placeholder="ניתאי"></label>
@@ -65,7 +68,7 @@ export function showAuth(entry, { onDone, logoSvg = '' } = {}) {
     const form = $('form', entry);
     form.onsubmit = async (e) => {
       e.preventDefault();
-      const u = $('#au-user', entry).value.trim(), p = $('#au-pass', entry).value;
+      const u = needCode ? saved.u : $('#au-user', entry).value.trim(), p = needCode ? saved.p : $('#au-pass', entry).value;
       const btn = $('.auth-go', entry), box = $('.auth-msg', entry);
       const show = (t, k = 'err') => { box.className = `auth-msg ${k}`; box.textContent = t; };
       if (tab === 'register') {
@@ -75,8 +78,10 @@ export function showAuth(entry, { onDone, logoSvg = '' } = {}) {
       } else if (!u || !p) return show('צריך שם משתמש וסיסמה');
       btn.disabled = true; show(tab === 'login' ? 'מתחבר...' : 'יוצר משתמש...', 'info');
       try {
-        const prof = tab === 'login' ? await A.login(u, p)
+        const prof = tab === 'login' ? await A.login(u, p, needCode ? $('#au-code', entry).value.trim() : '')
           : await A.register({ username: u, password: p, displayName: $('#au-name', entry).value.trim() || u, country: $('#au-country', entry).value, favoriteTeam: $('#au-team', entry).value });
+        if (prof && prof.needCode) { needCode = true; saved = { u, p }; draw(); return; }
+        needCode = false; saved = { u: '', p: '' };
         sfx('goal');
         toast(tab === 'login' ? `ברוך שובך, ${prof.display_name}!` : `המשתמש ${prof.username} נוצר. בהצלחה!`, 'ok');
         onDone && onDone(prof);
@@ -85,7 +90,7 @@ export function showAuth(entry, { onDone, logoSvg = '' } = {}) {
         show(A.errText(err));
       }
     };
-    setTimeout(() => { const i = $('#au-user', entry); if (i) i.focus(); }, 40);
+    setTimeout(() => { const i = $('#au-code', entry) || $('#au-user', entry); if (i) i.focus(); }, 40);
   };
   draw();
   A.available().then((ok) => { online = ok; if (!ok && entry.querySelector('.auth-card')) { const note = $('.auth-note', entry); if (note) note.textContent = 'במכשיר הזה אין כרגע חיבור לשרת המשחק, אז כניסה והרשמה לא יעבדו. אפשר לשחק כאורח, והכול יישמר בדפדפן.'; } });
@@ -241,14 +246,7 @@ export async function showDashboard(entry, { back, logoSvg = '', onOpenLeaders, 
         <label class="f" style="flex:1">שיער<select id="ed-hair">${Object.entries(HAIR).map(([k, v]) => `<option value="${k}" ${av.hair === k ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
         <label class="f" style="flex:1">צבע חולצה<input type="color" id="ed-shirt" value="${escapeHtml(av.shirt || '#16a34a')}"></label>
       </div>
-      <label class="check"><input type="checkbox" id="ed-public" ${prof.public_profile ? 'checked' : ''}> אחרים יכולים לראות את הפרופיל וההיסטוריה שלי (חברים רואים תמיד)</label>
       <button class="btn btn-primary" id="ed-save">שמירת הפרופיל</button>
-      <hr style="border-color:#ffffff1a;width:100%">
-      <b>החלפת סיסמה</b>
-      <label class="f">הסיסמה הנוכחית<input type="password" id="ed-old" autocomplete="current-password"></label>
-      <label class="f">סיסמה חדשה<input type="password" id="ed-new" autocomplete="new-password" minlength="6"></label>
-      <button class="btn btn-ghost" id="ed-pass">החלפת סיסמה</button>
-      <p class="muted" style="font-size:12px;margin:0">אחרי החלפת סיסמה, כל שאר המכשירים מתנתקים.</p>
     </div></div>`;
   };
   const draw = () => {
@@ -266,9 +264,9 @@ export async function showDashboard(entry, { back, logoSvg = '', onOpenLeaders, 
         <div><b>${n(p.clean_sheets)}</b><span>רשת נקייה</span></div><div><b>${n(p.best_streak)}</b><span>רצף שיא</span></div><div><b>${n((p.coins || 0).toLocaleString('he-IL'))}</b><span>🪙 מטבעות</span></div>
         <div><b>${escapeHtml(A.MODE_HE[p.favorite_mode] || '-')}</b><span>מצב אהוב</span></div>
       </div>
-      <nav class="dash-tabs" role="tablist">${[['overview', 'סקירה'], ['stats', 'סטטיסטיקה'], ['history', 'היסטוריית משחקים'], ['ach', 'הישגים'], ['edit', 'עריכת פרופיל']].map(([k, v]) => `<button role="tab" data-tab="${k}" class="${tab === k ? 'on' : ''}" aria-selected="${tab === k}">${v}</button>`).join('')}</nav>
+      <nav class="dash-tabs" role="tablist">${[['overview', 'סקירה'], ['stats', 'סטטיסטיקה'], ['history', 'היסטוריית משחקים'], ['ach', 'הישגים'], ['edit', 'עריכת פרופיל'], ['privacy', 'פרטיות ואבטחה']].map(([k, v]) => `<button role="tab" data-tab="${k}" class="${tab === k ? 'on' : ''}" aria-selected="${tab === k}">${v}</button>`).join('')}</nav>
       ${failed ? `<div class="card err-card">${escapeHtml(failed)} <button class="btn btn-ghost btn-sm" data-act="retry">נסה שוב</button></div>` : ''}
-      <div class="dash-body">${!loaded ? '<div class="card"><p class="muted">טוען את הנתונים מהשרת...</p></div>' : tab === 'overview' ? overview() : tab === 'stats' ? statsTab() : tab === 'history' ? historyTab() : tab === 'ach' ? achTab() : editTab()}</div>
+      <div class="dash-body">${!loaded ? '<div class="card"><p class="muted">טוען את הנתונים מהשרת...</p></div>' : tab === 'overview' ? overview() : tab === 'stats' ? statsTab() : tab === 'history' ? historyTab() : tab === 'ach' ? achTab() : tab === 'privacy' ? privacyHtml(prof) : editTab()}</div>
     </div>`;
     $$('[data-tab]', entry).forEach((b) => b.onclick = () => { sfx('click'); tab = b.dataset.tab; draw(); });
     $('[data-act=back]', entry).onclick = () => back && back();
@@ -283,22 +281,111 @@ export async function showDashboard(entry, { back, logoSvg = '', onOpenLeaders, 
       sv.onclick = async () => {
         sv.disabled = true;
         try {
-          const np = await A.call('nitai_update_profile', { display_name: $('#ed-name', entry).value.trim(), country: $('#ed-country', entry).value, favorite_team: $('#ed-team', entry).value, public_profile: $('#ed-public', entry).checked, avatar: { skin: $('#ed-skin', entry).value, hair: $('#ed-hair', entry).value, shirt: $('#ed-shirt', entry).value } });
+          const np = await A.call('nitai_update_profile', { display_name: $('#ed-name', entry).value.trim(), country: $('#ed-country', entry).value, favorite_team: $('#ed-team', entry).value, avatar: { skin: $('#ed-skin', entry).value, hair: $('#ed-hair', entry).value, shirt: $('#ed-shirt', entry).value } });
           A.setProfile(np); prof = np; toast('הפרופיל נשמר', 'ok'); draw();
         } catch (e) { sv.disabled = false; toast(A.errText(e), 'err'); }
       };
-      $('#ed-pass', entry).onclick = async () => {
-        const o = $('#ed-old', entry).value, nw = $('#ed-new', entry).value;
-        if (nw.length < 6) return toast(A.ERR_HE.bad_password, 'err');
-        try {
-          await A.call('nitai_update_profile', { password: await A.passPrint(prof.username, o), new_password: await A.passPrint(prof.username, nw) });
-          toast('הסיסמה הוחלפה', 'ok'); $('#ed-old', entry).value = ''; $('#ed-new', entry).value = '';
-        } catch (e) { toast(e && e.message === 'bad_login' ? 'הסיסמה הנוכחית לא נכונה' : A.errText(e), 'err'); }
-      };
     }
+    if (tab === 'privacy') bindPrivacy(entry, prof, { onProfile: (np) => { prof = np; }, redraw: () => draw(), onDeleted: () => { onLogout && onLogout(); } });
   };
   draw();
   load();
+}
+
+// ===================== פרטיות ואבטחה =====================
+const VIS = [['everyone', 'כולם'], ['friends', 'רק חברים'], ['me', 'רק אני']];
+const FRP = [['everyone', 'כולם'], ['friends_of_friends', 'חברים של חברים'], ['nobody', 'אף אחד']];
+function privacyHtml(p) {
+  const sel = (id, opts, v) => `<select id="${id}">${opts.map(([k, l]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  return `<div class="dash-grid">
+    <div class="card"><h3>🔒 מי רואה מה</h3><div class="grid" style="gap:10px">
+      <label class="check"><input type="checkbox" id="pv-public" ${p.public_profile ? 'checked' : ''}> פרופיל ציבורי. כשהוא כבוי, רק חברים רואים אותו</label>
+      <label class="f">מי יכול לשלוח לי בקשת חברות${sel('pv-friend', FRP, p.friend_policy)}</label>
+      <label class="f">מי רואה את הסטטיסטיקה וההישגים שלי${sel('pv-stats', VIS, p.stats_visibility)}</label>
+      <label class="f">מי רואה את היסטוריית המשחקים שלי${sel('pv-hist', VIS, p.history_visibility)}</label>
+      <button class="btn btn-primary" id="pv-save">שמירת הגדרות הפרטיות</button>
+      <p class="muted" style="font-size:12px;margin:0">השם, הרמה והליגה מופיעים תמיד בטבלאות הדירוג.</p></div></div>
+    <div class="card"><h3>🚫 משתמשים חסומים</h3>
+      <form class="row" id="pv-block" style="gap:8px"><input id="pv-bname" dir="auto" maxlength="16" placeholder="שם משתמש לחסימה" style="flex:1"><button class="btn btn-ghost">חסימה</button></form>
+      <div id="pv-blist" class="muted" style="margin-top:8px">טוען...</div>
+      <p class="muted" style="font-size:12px;margin:8px 0 0">משתמש חסום לא רואה את הפרופיל שלך ולא יכול לשלוח לך בקשת חברות. החסימה גם מסירה אותו מהחברים.</p></div>
+    <div class="card"><h3>📱 מכשירים מחוברים</h3><div id="pv-dev" class="muted">טוען...</div>
+      <div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn btn-ghost btn-sm" id="pv-others">ניתוק כל המכשירים האחרים</button><button class="btn btn-danger btn-sm" id="pv-all">ניתוק מכל המכשירים, גם מזה</button></div></div>
+    <div class="card"><h3>🔐 אימות דו-שלבי</h3><div id="pv-2fa">${p.totp_enabled
+      ? `<p style="margin-top:0">✅ האימות הדו-שלבי פעיל. בכל כניסה תתבקש גם קוד מאפליקציית האימות.</p><div class="grid" style="gap:8px"><label class="f">הסיסמה<input type="password" id="tf-pass" autocomplete="current-password"></label><label class="f">קוד מהאפליקציה<input id="tf-code" inputmode="numeric" maxlength="6" dir="ltr"></label><button class="btn btn-ghost" id="tf-off">כיבוי האימות הדו-שלבי</button></div>`
+      : `<p style="margin-top:0">אימות דו-שלבי מוסיף קוד מאפליקציה בטלפון, כמו Google Authenticator או Microsoft Authenticator, לכל כניסה.</p><button class="btn btn-primary" id="tf-start">הפעלת אימות דו-שלבי</button>`}</div></div>
+    <div class="card"><h3>🔑 החלפת סיסמה</h3><div class="grid" style="gap:8px">
+      <label class="f">הסיסמה הנוכחית<input type="password" id="ed-old" autocomplete="current-password"></label>
+      <label class="f">סיסמה חדשה<input type="password" id="ed-new" autocomplete="new-password" minlength="6"></label>
+      <button class="btn btn-ghost" id="ed-pass">החלפת סיסמה</button>
+      <p class="muted" style="font-size:12px;margin:0">אחרי החלפת סיסמה, כל שאר המכשירים מתנתקים.</p></div></div>
+    <div class="card err-card"><h3>🗑️ מחיקת החשבון</h3>
+      <p style="margin-top:0">מוחק לצמיתות את המשתמש, הדירוג, ההישגים, היסטוריית המשחקים, החברים והקריירות ששמורות בחשבון. אי אפשר לבטל את זה.</p>
+      <div class="grid" style="gap:8px"><label class="f">הסיסמה<input type="password" id="dl-pass" autocomplete="current-password"></label>
+      ${p.totp_enabled ? '<label class="f">קוד מהאפליקציה<input id="dl-code" inputmode="numeric" maxlength="6" dir="ltr"></label>' : ''}
+      <label class="f">כדי לאשר, כתוב את המילה מחק<input id="dl-word" dir="rtl"></label>
+      <button class="btn btn-danger" id="dl-go">מחיקת החשבון לצמיתות</button></div></div>
+  </div>`;
+}
+function bindPrivacy(entry, prof, { onProfile, redraw, onDeleted }) {
+  const pw = (v) => A.passPrint(prof.username, v);
+  $('#pv-save', entry).onclick = async () => {
+    try { const np = await A.call('nitai_update_profile', { public_profile: $('#pv-public', entry).checked, friend_policy: $('#pv-friend', entry).value, stats_visibility: $('#pv-stats', entry).value, history_visibility: $('#pv-hist', entry).value }); A.setProfile(np); onProfile(np); toast('הגדרות הפרטיות נשמרו', 'ok'); } catch (e) { toast(A.errText(e), 'err'); }
+  };
+  const loadBlocks = async () => {
+    const box = $('#pv-blist', entry); if (!box) return;
+    try {
+      const list = await A.call('nitai_blocks');
+      box.innerHTML = list.length ? list.map((b) => `<div class="hrow"><span>${avatarOf(b, 26)} ${escapeHtml(b.display_name)} <span dir="ltr" class="muted">@${escapeHtml(b.username)}</span></span><button class="btn btn-ghost btn-sm" data-unblock="${escapeHtml(b.username)}">ביטול חסימה</button></div>`).join('') : 'אין משתמשים חסומים.';
+      $$('[data-unblock]', box).forEach((x) => x.onclick = async () => { try { await A.call('nitai_block', { username: x.dataset.unblock, unblock: true }); toast('החסימה בוטלה', 'ok'); loadBlocks(); } catch (e) { toast(A.errText(e), 'err'); } });
+    } catch (e) { box.textContent = A.errText(e); }
+  };
+  $('#pv-block', entry).onsubmit = async (e) => {
+    e.preventDefault(); const u = $('#pv-bname', entry).value.trim(); if (!u) return;
+    if (!(await confirmBox('חסימת משתמש', `לחסום את ${u}? הוא יוסר גם מהחברים שלך.`, { ok: 'חסימה', danger: true }))) return;
+    try { await A.call('nitai_block', { username: u }); toast(`${u} נחסם`, 'ok'); $('#pv-bname', entry).value = ''; loadBlocks(); } catch (er) { toast(A.errText(er), 'err'); }
+  };
+  const loadDevices = async () => {
+    const box = $('#pv-dev', entry); if (!box) return;
+    try {
+      const list = await A.call('nitai_devices');
+      box.innerHTML = list.map((d) => `<div class="hrow"><span><b>${escapeHtml(d.device)}</b>${d.current ? ' <span class="chip g">המכשיר הזה</span>' : ''}<br><span class="muted" style="font-size:12px">שימוש אחרון ${escapeHtml(fmtTime(d.last_used))} • התחבר ${escapeHtml(fmtDate(d.created_at))}</span></span>${d.current ? '' : `<button class="btn btn-ghost btn-sm" data-dev="${escapeHtml(d.id)}">ניתוק</button>`}</div>`).join('');
+      $$('[data-dev]', box).forEach((x) => x.onclick = async () => { try { await A.call('nitai_sign_out_device', { id: x.dataset.dev }); toast('המכשיר נותק', 'ok'); loadDevices(); } catch (e) { toast(A.errText(e), 'err'); } });
+    } catch (e) { box.textContent = A.errText(e); }
+  };
+  $('#pv-others', entry).onclick = async () => { try { const r = await A.call('nitai_sign_out_all', { keep_this: true }); toast(`נותקו ${r.signed_out} מכשירים`, 'ok'); loadDevices(); } catch (e) { toast(A.errText(e), 'err'); } };
+  $('#pv-all', entry).onclick = async () => {
+    if (!(await confirmBox('ניתוק מכל המכשירים', 'תצטרך להתחבר מחדש גם כאן.', { ok: 'ניתוק', danger: true }))) return;
+    try { await A.call('nitai_sign_out_all', { keep_this: false }); } catch (e) { /* ignore */ }
+    await A.logout(); onDeleted();
+  };
+  const start = $('#tf-start', entry);
+  if (start) start.onclick = async () => {
+    try {
+      const r = await A.call('nitai_2fa_setup');
+      const key = r.secret.replace(/(.{4})/g, '$1 ').trim();
+      $('#pv-2fa', entry).innerHTML = `<ol style="margin:0;padding-inline-start:18px;display:grid;gap:6px"><li>פותחים אפליקציית אימות בטלפון ובוחרים להוסיף חשבון בהזנה ידנית.</li><li>שם החשבון: משחק ניתאי. המפתח:<div class="tf-key" dir="ltr">${escapeHtml(key)}</div><button class="btn btn-ghost btn-sm" id="tf-copy" type="button">העתקת המפתח</button> <a class="btn btn-ghost btn-sm" href="${escapeHtml(r.uri)}">פתיחה באפליקציה בטלפון הזה</a></li><li>כותבים כאן את הקוד בן 6 הספרות שהאפליקציה מציגה.</li></ol>
+        <div class="row" style="gap:8px;margin-top:8px"><input id="tf-code1" inputmode="numeric" maxlength="6" dir="ltr" placeholder="123456" style="flex:1"><button class="btn btn-primary" id="tf-on">הפעלה</button></div>`;
+      $('#tf-copy', entry).onclick = async () => { try { await navigator.clipboard.writeText(r.secret); toast('המפתח הועתק', 'ok'); } catch (e) { toast('סמן את המפתח והעתק ידנית'); } };
+      $('#tf-on', entry).onclick = async () => { try { const np = await A.call('nitai_2fa_enable', { code: $('#tf-code1', entry).value.trim() }); A.setProfile(np); onProfile(np); toast('האימות הדו-שלבי הופעל', 'ok'); redraw(); } catch (e) { toast(A.errText(e), 'err'); } };
+    } catch (e) { toast(A.errText(e), 'err'); }
+  };
+  const off = $('#tf-off', entry);
+  if (off) off.onclick = async () => { try { const np = await A.call('nitai_2fa_disable', { password: await pw($('#tf-pass', entry).value), code: $('#tf-code', entry).value.trim() }); A.setProfile(np); onProfile(np); toast('האימות הדו-שלבי כובה', 'ok'); redraw(); } catch (e) { toast(e && e.message === 'bad_login' ? 'הסיסמה לא נכונה' : A.errText(e), 'err'); } };
+  $('#ed-pass', entry).onclick = async () => {
+    const o = $('#ed-old', entry).value, nw = $('#ed-new', entry).value;
+    if (nw.length < 6) return toast(A.ERR_HE.bad_password, 'err');
+    try { await A.call('nitai_update_profile', { password: await pw(o), new_password: await pw(nw) }); toast('הסיסמה הוחלפה, ושאר המכשירים נותקו', 'ok'); $('#ed-old', entry).value = ''; $('#ed-new', entry).value = ''; loadDevices(); } catch (e) { toast(e && e.message === 'bad_login' ? 'הסיסמה הנוכחית לא נכונה' : A.errText(e), 'err'); }
+  };
+  $('#dl-go', entry).onclick = async () => {
+    if ($('#dl-word', entry).value.trim() !== 'מחק') return toast(A.ERR_HE.confirm_needed, 'err');
+    if (!(await confirmBox('מחיקת החשבון', 'זו הפעם האחרונה לחזור בך. החשבון וכל הנתונים שלו יימחקו לצמיתות.', { ok: 'מחיקה לצמיתות', danger: true }))) return;
+    try {
+      await A.call('nitai_delete_account', { password: await pw($('#dl-pass', entry).value), code: ($('#dl-code', entry) || { value: '' }).value.trim(), confirm: 'מחק' });
+      await A.forget(); toast('החשבון נמחק', 'ok'); onDeleted();
+    } catch (e) { toast(e && e.message === 'bad_login' ? 'הסיסמה לא נכונה' : A.errText(e), 'err'); }
+  };
+  loadBlocks(); loadDevices();
 }
 
 function matchDetail(m) {
@@ -358,13 +445,15 @@ export async function publicProfile(username) {
     const p = await A.call('nitai_public_profile', { username });
     const me = A.current();
     md.m.innerHTML = `<div class="row" style="gap:14px;align-items:center">${avatarOf(p, 64)}<div><h2 style="margin:0">${escapeHtml(p.display_name)}</h2><div class="muted"><span dir="ltr">@${escapeHtml(p.username)}</span> • ${escapeHtml(A.countryHe(p.country))} • רמה ${n(p.level)}${p.online != null ? ` • <span class="online-dot ${p.online ? 'on' : ''}"></span>${p.online ? 'מחובר' : 'לא מחובר'}` : ''}</div></div><span class="sp"></span>${divisionBadge(p.division, true)}</div>
-      ${p.private ? '<p class="muted">הפרופיל הזה פרטי. רק חברים רואים את הסטטיסטיקה.</p>' : `
+      ${p.private ? '<p class="muted">הפרופיל הזה פרטי. רק חברים רואים אותו.</p>' : p.stats_hidden ? `<p class="muted">המשתמש בחר להסתיר את הסטטיסטיקה שלו.</p>${p.history_hidden ? '' : ''}` : `
       <div class="stat-grid sm" style="margin-top:12px"><div class="sg"><b>${n(p.rating)}</b><span>דירוג</span></div><div class="sg"><b>${n('#' + p.global_rank)}</b><span>בעולם</span></div><div class="sg"><b>${n(p.matches)}</b><span>משחקים</span></div><div class="sg"><b>${n(p.win_pct + '%')}</b><span>ניצחונות</span></div><div class="sg"><b>${n(p.goals_for)}</b><span>שערים</span></div><div class="sg"><b>${n(p.best_streak)}</b><span>רצף שיא</span></div></div>
       ${p.achievements && p.achievements.length ? `<p style="font-size:22px;margin:10px 0 0" title="הישגים">${p.achievements.slice(0, 12).map((a) => `<span title="${escapeHtml(a.name)}">${a.icon}</span>`).join(' ')}</p>` : ''}
       ${p.recent && p.recent.length ? `<div class="muted" style="font-size:12.5px;margin:10px 0 4px">משחקים אחרונים</div>${p.recent.slice(0, 5).map((m) => `<div class="hrow"><span class="fr ${m.result}">${m.result === 'W' ? 'נ' : m.result === 'D' ? 'ת' : 'ה'}</span><span><bdi>${escapeHtml(m.my_team)}</bdi> ${n(`${m.my_goals}-${m.opp_goals}`)} <bdi>${escapeHtml(m.opp_team)}</bdi></span><span class="muted">${escapeHtml(A.MODE_HE[m.mode] || '')}</span></div>`).join('')}` : ''}`}
-      <div class="foot">${me && me.username !== p.username ? '<button class="btn btn-ghost" data-act="add">➕ בקשת חברות</button>' : ''}<button class="btn btn-primary" data-close>סגירה</button></div>`;
+      <div class="foot">${me && me.username !== p.username ? `${p.is_friend ? '' : '<button class="btn btn-ghost" data-act="add">➕ בקשת חברות</button>'}<button class="btn btn-ghost" data-act="block">🚫 חסימה</button>` : ''}<button class="btn btn-primary" data-close>סגירה</button></div>`;
     md.m.querySelectorAll('[data-close]').forEach((b) => b.onclick = () => md.close());
     const add = md.m.querySelector('[data-act=add]');
+    const blk = md.m.querySelector('[data-act=block]');
+    if (blk) blk.onclick = async () => { if (!(await confirmBox('חסימת משתמש', `לחסום את ${p.display_name}?`, { ok: 'חסימה', danger: true }))) return; try { await A.call('nitai_block', { username: p.username }); toast('המשתמש נחסם', 'ok'); md.close(); } catch (e) { toast(A.errText(e), 'err'); } };
     if (add) add.onclick = async () => { try { const r = await A.call('nitai_friend_request', { username: p.username }); toast(r.status === 'accepted' ? 'אתם חברים עכשיו' : 'בקשת החברות נשלחה', 'ok'); add.remove(); } catch (e) { toast(A.errText(e), 'err'); } };
   } catch (e) {
     md.m.innerHTML = `<p>${escapeHtml(A.errText(e))}</p><div class="foot"><button class="btn btn-primary" data-close>סגירה</button></div>`;

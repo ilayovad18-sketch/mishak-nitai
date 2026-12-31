@@ -25,8 +25,14 @@ export function save() {
   const ind = $('#save-ind');
   const cs = cloudStatus();
   const cloud = cs.state === 'saved' ? ' ☁️' : cs.state === 'saving' ? ' ☁️…' : '';
-  if (ind) { ind.textContent = (ok ? 'נשמר ✓' : isPersistent() ? 'שגיאת שמירה' : 'שמירה זמנית') + cloud; ind.className = 'stat-pill ' + (ok ? '' : 'warn'); ind.title = cs.state === 'saved' ? 'גובה גם בענן' : cs.state === 'offline' ? 'שמירה בענן לא זמינה כאן, נשמר בדפדפן' : ''; }
+  const tm = new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+  if (ind) { ind.textContent = (ok ? `נשמר ${tm} ✓` : isPersistent() ? '⚠️ השמירה נכשלה' : 'שמירה זמנית') + cloud; ind.className = 'stat-pill ' + (ok ? '' : 'warn'); ind.title = ok ? `נשמר במכשיר בשעה ${tm}${cs.state === 'saved' ? ' וגובה בענן' : cs.state === 'offline' ? '. שמירה בענן לא זמינה כאן' : ''}` : 'השמירה נכשלה'; }
+  if (!ok && Date.now() - lastSaveToast > 60000) {
+    lastSaveToast = Date.now();
+    toast(isPersistent() ? 'השמירה במכשיר נכשלה, כנראה כי האחסון בדפדפן מלא. מחיקת קריירות ישנות בטעינת קריירה תפנה מקום.' : 'הדפדפן חוסם שמירה, אז ההתקדמות נשמרת רק עד שסוגרים את הדף.', 'err');
+  }
 }
+let lastSaveToast = 0;
 
 export function mountCareer(c, h) {
   career = c; hooks = h || {};
@@ -202,6 +208,7 @@ function pressConference() {
 async function doNewSeason() {
   const ok = await confirmBox('עונה חדשה', 'כל המשחקים שנותרו בעולם יסומלצו, השחקנים יתבגרו והעונה הבאה תתחיל.', { ok: 'יאללה, עונה חדשה' });
   if (!ok) return;
+  save(); // שמירה לפני ההחלטה, כדי שתהיה גרסה לחזור אליה
   C.finishRemaining(career);
   const res = C.newSeason(career);
   sfx('reveal');

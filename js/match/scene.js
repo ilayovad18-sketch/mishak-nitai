@@ -218,7 +218,7 @@ export function buildStadium(scene, { quality = 'high', homeColor = '#22c55e', a
       const n = Math.floor(s.len / spacing);
       for (let i = 0; i < n; i++) {
         if (Math.random() < emptyP) continue;
-        fansData.push({ grp, x: -s.len / 2 + i * spacing + (Math.random() - 0.5) * 0.3, y: 1.2 + t * 1.2 + 0.4, z: -t * 2.2 + (Math.random() - 0.5) * 0.4, c: (s.rot === Math.PI / 2 && i > n * 0.25 && i < n * 0.75 && Math.random() < 0.8 ? awayFanCols[Math.floor(Math.random() * awayFanCols.length)] : Math.random() < 0.62 ? homeFanCols[Math.floor(Math.random() * homeFanCols.length)] : fanColors[Math.floor(Math.random() * fanColors.length)]), skin: skinTones[Math.floor(Math.random() * skinTones.length)], hs: 0.88 + Math.random() * 0.24, ph: Math.random() * 6.28, along: i / n });
+        fansData.push({ grp, x: -s.len / 2 + i * spacing + (Math.random() - 0.5) * 0.3, y: 1.2 + t * 1.2 + 0.4, z: -t * 2.2 + (Math.random() - 0.5) * 0.4, c: (s.rot === Math.PI / 2 && i > n * 0.25 && i < n * 0.75 && Math.random() < 0.8 ? awayFanCols[Math.floor(Math.random() * awayFanCols.length)] : Math.random() < 0.62 ? homeFanCols[Math.floor(Math.random() * homeFanCols.length)] : fanColors[Math.floor(Math.random() * fanColors.length)]), skin: skinTones[Math.floor(Math.random() * skinTones.length)], hs: 0.88 + Math.random() * 0.24, ph: Math.random() * 6.28, along: i / n, scarf: Math.random() < (low ? 0.12 : 0.3) });
       }
     }
     // גג (באצטדיונים קטנים רק ליציע המרכזי)
@@ -319,8 +319,72 @@ export function buildStadium(scene, { quality = 'high', homeColor = '#22c55e', a
     end.grp.add(tifo);
   }
 
+  // צעיפים: חלק מהאוהדים מרימים צעיף בצבעי הקבוצה בשער, בטקס ובשירה
+  const scarfIdx = fansData.map((f, i) => (f.scarf ? i : -1)).filter((i) => i >= 0);
+  const scarfMat = new THREE.MeshLambertMaterial({ color: '#ffffff', side: THREE.DoubleSide });
+  const scarves = new THREE.InstancedMesh(new THREE.BoxGeometry(1.25, 0.2, 0.03), scarfMat, Math.max(1, scarfIdx.length));
+  const scarfCols = [new THREE.Color(homeColor), new THREE.Color('#f8fafc'), new THREE.Color(homeColor).lerp(new THREE.Color('#000000'), 0.35)];
+  scarfIdx.forEach((fi, k) => { scarves.setColorAt(k, scarfCols[k % scarfCols.length]); });
+  if (scarves.instanceColor) scarves.instanceColor.needsUpdate = true;
+  scene.add(scarves);
+  let scarfUntil = 0;
+  function raiseScarves(sec = 6) { scarfUntil = Math.max(scarfUntil, performance.now() / 1000 + sec); }
+
+  // מסכי ענק מעל היציעים מאחורי השערים: תוצאה, שעון והודעות
+  const screens = [];
+  const scrState = { home: homeName || 'בית', away: awayName || 'חוץ', hc: homeColor, ac: awayColor, hs: 0, as: 0, clock: '0\'', msg: '' };
+  function drawScreen(cv) {
+    const g = cv.getContext('2d');
+    if (!g) return;
+    const W = cv.width, H = cv.height;
+    const bg = g.createLinearGradient(0, 0, W, H); bg.addColorStop(0, '#071226'); bg.addColorStop(1, '#0f2a52');
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    g.fillStyle = 'rgba(255,255,255,0.05)'; for (let x = 0; x < W; x += 6) g.fillRect(x, 0, 2, H);
+    if (scrState.msg) {
+      g.fillStyle = '#facc15'; g.font = '900 150px Arial'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillText(scrState.msg, W / 2, H / 2 + 6);
+    } else {
+      g.fillStyle = scrState.hc; g.fillRect(24, 50, 22, H - 100);
+      g.fillStyle = scrState.ac; g.fillRect(W - 46, 50, 22, H - 100);
+      g.fillStyle = '#f8fafc'; g.textBaseline = 'middle';
+      g.font = '800 60px Arial'; g.textAlign = 'left'; g.direction = 'rtl';
+      g.textAlign = 'center';
+      g.fillText(String(scrState.home).slice(0, 14), W * 0.24, H * 0.5);
+      g.fillText(String(scrState.away).slice(0, 14), W * 0.76, H * 0.5);
+      g.font = '900 140px Arial'; g.direction = 'ltr';
+      g.fillText(`${scrState.hs} - ${scrState.as}`, W / 2, H * 0.46);
+      g.fillStyle = '#22c55e'; g.fillRect(W / 2 - 90, H - 70, 180, 50);
+      g.fillStyle = '#04110a'; g.font = '900 40px Arial'; g.fillText(scrState.clock, W / 2, H - 45);
+    }
+  }
+  if (typeof document !== 'undefined') {
+    for (const idx of [2, 3]) {
+      const sd = sides[idx]; if (!sd || !sd.grp) continue;
+      const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 320;
+      drawScreen(cv);
+      const tex = new THREE.CanvasTexture(cv);
+      if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(23.4, 7.8, 0.6), new THREE.MeshStandardMaterial({ color: '#0b1220', roughness: 0.5, metalness: 0.6 }));
+      const scr = new THREE.Mesh(new THREE.PlaneGeometry(22.4, 7), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+      const roofY = sd.tiers * 1.2 + 9;
+      frame.position.set(0, roofY - 4.6, 4.2); scr.position.set(0, roofY - 4.6, 4.55);
+      sd.grp.add(frame); sd.grp.add(scr);
+      screens.push({ cv, tex });
+    }
+  }
+  let scrKey = '';
+  function setScreens(st) {
+    Object.assign(scrState, st || {});
+    const key = JSON.stringify(scrState);
+    if (key === scrKey) return;
+    scrKey = key;
+    for (const sc of screens) { drawScreen(sc.cv); sc.tex.needsUpdate = true; }
+  }
+
   let ledTimer = 0, ledCycle = 0;
   function update(dt, t, excitement = 0.3) {
+    const nowS = performance.now() / 1000;
+    const scarfOn = nowS < scarfUntil;
     // גלי קהל והתלהבות
     const wave = (t * 0.25) % 1;
     for (let i = 0; i < fansData.length; i++) {
@@ -338,6 +402,16 @@ export function buildStadium(scene, { quality = 'high', homeColor = '#22c55e', a
     }
     fans.instanceMatrix.needsUpdate = true;
     heads.instanceMatrix.needsUpdate = true;
+    for (let k = 0; k < scarfIdx.length; k++) {
+      const f = fansData[scarfIdx[k]];
+      if (scarfOn) {
+        const sway = Math.sin(t * 5 + f.ph) * 0.35;
+        tmp.position.set(f.base.x, f.base.y + 1.25 * f.hs + Math.abs(sway) * 0.12, f.base.z);
+        tmp.rotation.set(0, f.rotY, sway * 0.5); tmp.scale.set(1, 1, 1);
+      } else { tmp.position.set(f.base.x, -50, f.base.z); tmp.scale.set(0.001, 0.001, 0.001); }
+      tmp.updateMatrix(); scarves.setMatrixAt(k, tmp.matrix);
+    }
+    scarves.instanceMatrix.needsUpdate = true;
     // לד מתגלגל ומתחלף
     for (const l of leds) l.mat.map.offset.x = (t * 0.06 * (l.idx % 2 ? 1 : -1)) % 1;
     ledTimer += dt;
@@ -374,5 +448,5 @@ export function buildStadium(scene, { quality = 'high', homeColor = '#22c55e', a
     g.ripple = 1; g.hitZ = -z; g.hitY = y - GOAL_H / 2;
   }
 
-  return { update, rippleNet, sun, fans };
+  return { update, rippleNet, sun, fans, setScreens, raiseScarves };
 }

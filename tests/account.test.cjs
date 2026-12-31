@@ -22,7 +22,7 @@ let me = null;
 const prof = (u, full = true) => ({ id: u.id, username: u.username, display_name: u.display_name, country: u.country, avatar: u.avatar || {}, favorite_team: u.favorite_team, public_profile: true, created_at: new Date().toISOString(), online: true, xp: u.xp, level: 1 + Math.floor(u.xp / 250), level_xp: 0, next_level_xp: 250, rating: u.rating, best_rating: u.rating, division: u.rating >= 1150 ? 'gold' : u.rating >= 1000 ? 'silver' : 'bronze', matches: u.hist.length, wins: u.hist.filter((m) => m.result === 'W').length, draws: 0, losses: u.hist.filter((m) => m.result === 'L').length, win_pct: 50, goals_for: 7, goals_against: 3, assists: 1, clean_sheets: 1, shots_on_target: 5, tackles: 9, cur_streak: 1, best_streak: 2, coins: full ? 1234 : null, favorite_mode: 'quick', global_rank: 1, season: { id: 20264, name: 'עונה 4 • 2026', rating: u.rating, matches: 2, wins: 1, rank: 1 } });
 const handlers = {
   nitai_register: (p) => { if (users[p.username]) throw 'username_taken'; if (p.password.length !== 64) throw 'bad_pw_not_hashed'; const u = users[p.username] = { id: '11111111-2222-3333-4444-' + String(Object.keys(users).length).padStart(12, '0'), username: p.username, display_name: p.display_name, country: p.country, pw: p.password, xp: 0, rating: 1000, hist: [] }; me = u; return { token: 'a'.repeat(64), profile: prof(u) }; },
-  nitai_login: (p) => { const u = users[p.username]; if (!u || u.pw !== p.password) return { error: 'bad_login' }; me = u; return { token: 'b'.repeat(64), profile: prof(u) }; },
+  nitai_login: (p) => { const u = users[p.username]; if (!u || u.pw !== p.password) return { error: 'bad_login' }; if (u.totp && !p.code) return { need_code: true }; if (u.totp && p.code !== '123456') return { error: 'bad_code', need_code: true }; me = u; return { token: 'b'.repeat(64), profile: prof(u) }; },
   nitai_logout: () => ({ ok: true }),
   nitai_me: () => prof(me),
   nitai_history: () => me.hist,
@@ -36,13 +36,21 @@ const handlers = {
   nitai_public_profile: (p) => ({ ...prof({ id: 'x', username: p.username, display_name: 'דני', country: 'ISR', xp: 10, rating: 990, hist: [] }, false), achievements: [{ icon: '⚽', name: 'משחק ראשון' }], recent: [{ my_team: 'מכבי חיפה', opp_team: 'בני סכנין', my_goals: 1, opp_goals: 2, result: 'L', mode: 'quick' }] }),
   nitai_update_profile: (p) => { if (p.display_name) me.display_name = p.display_name; return prof(me); },
   nitai_list_saves: () => [],
+  nitai_devices: () => [{ id: 'abcdef123456', device: 'Chrome • Windows', created_at: new Date().toISOString(), last_used: new Date().toISOString(), current: true }, { id: '0123456789ab', device: 'Safari • iPhone', created_at: new Date().toISOString(), last_used: new Date().toISOString(), current: false }],
+  nitai_sign_out_device: () => ({ ok: true }),
+  nitai_sign_out_all: () => ({ signed_out: 1 }),
+  nitai_blocks: () => (handlers._blocked ? [{ username: 'dani', display_name: 'דני', avatar: {} }] : []),
+  nitai_block: (p) => { handlers._blocked = !p.unblock; return { ok: true }; },
+  nitai_2fa_setup: () => ({ secret: 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP', uri: 'otpauth://totp/MishakNitai:x?secret=JBSWY3DPEHPK3PXP' }),
+  nitai_2fa_enable: (p) => { if (p.code !== '123456') throw 'bad_code'; me.totp = true; return { ...prof(me), totp_enabled: true }; },
+  nitai_delete_account: (p) => { if (p.confirm !== 'מחק') throw 'confirm_needed'; return { deleted: true }; },
   nitai_record_match: (p) => { me.hist.unshift({ id: p.match_id, played_at: new Date().toISOString(), season_id: 20264, mode: p.mode, difficulty: p.difficulty, my_team: p.my_team, opp_team: p.opp_team, my_goals: p.my_goals, opp_goals: p.opp_goals, result: p.my_goals > p.opp_goals ? 'W' : 'L', duration_s: p.duration_s, rating_before: me.rating, rating_after: me.rating + 15, xp_gained: 100, coins_gained: 150, stats: p.stats }); me.rating += 15; return { result: 'W', xp: 100, coins: 150, rating_delta: 15, rated: true, achievements: [{ icon: '⚽', name: 'משחק ראשון' }], missions: [], promoted: false, demoted: false, division: 'silver', level_up: 0, profile: prof(me) }; },
 };
 w.claude = {
   use: async (ns) => (ns !== 'mcp' ? null : {
     callTool: async (server, tool, args) => {
       queries.push(args.query);
-      const m = args.query.match(/^select public\.(nitai_[a-z_]+)\(\$(nz[a-z0-9]+)\$([\s\S]*)\$\2\$::jsonb\) as r;$/);
+      const m = args.query.match(/^select public\.(nitai_[a-z0-9_]+)\(\$(nz[a-z0-9]+)\$([\s\S]*)\$\2\$::jsonb\) as r;$/);
       if (!m) {
         if (/public\.profiles/.test(args.query)) return { content: [{ text: '<untrusted-data-1>\n[{"id":"p1"}]\n</untrusted-data-1>' }] };
         throw new Error('unexpected query ' + args.query.slice(0, 80));
@@ -131,6 +139,24 @@ const ok = (name, cond) => { console.log((cond ? 'PASS ' : 'FAIL ') + name); if 
   await wait(50);
   click($('[data-act=back]')); await wait(30);
 
+  // פרטיות ואבטחה
+  if (!$('.dash-head')) click($('[data-act=profile]')); await until(() => $('.dash-head'));
+  click($('[data-tab=privacy]'));
+  ok('privacy tab', await until(() => !!$('#pv-friend') && $$('#pv-dev .hrow').length === 2));
+  $('#pv-friend').value = 'nobody'; click($('#pv-save'));
+  ok('privacy saved toast', await until(() => /הפרטיות נשמרו/.test(($('#toasts') || {}).textContent || '')));
+  $('#pv-bname').value = 'dani'; $('#pv-block').dispatchEvent(new w.Event('submit', { cancelable: true })); await wait(20);
+  click($('.modal [data-act=yes]'));
+  ok('block list shows user', await until(() => !!$('[data-unblock=dani]')));
+  click($('[data-dev="0123456789ab"]'));
+  ok('device signed out', await until(() => /המכשיר נותק/.test(($('#toasts') || {}).textContent || '')));
+  click($('#tf-start'));
+  ok('2fa setup shows key', await until(() => !!$('.tf-key'))); if (!$('.tf-key')) console.log('DBG', !!$('#tf-start'), ($('#toasts')||{}).textContent, $('#pv-2fa') && $('#pv-2fa').innerHTML.slice(0,200));
+  $('#tf-code1').value = '000000'; click($('#tf-on'));
+  ok('wrong 2fa code rejected', await until(() => /לא נכון/.test(($('#toasts') || {}).textContent || '')));
+  $('#tf-code1').value = '123456'; click($('#tf-on'));
+  ok('2fa enabled', await until(() => !!$('#tf-off')));
+
   // יציאה וכניסה מחדש
   click($('[data-act=logout]')); await wait(20);
   click($('.modal [data-act=yes]'));
@@ -139,7 +165,12 @@ const ok = (name, cond) => { console.log((cond ? 'PASS ' : 'FAIL ') + name); if 
   type('#au-user', 'nitai_10'); type('#au-pass', 'wrongpw'); submit();
   ok('wrong password message', await until(() => /לא נכונים/.test($('.auth-msg').textContent)));
   type('#au-pass', '123456'); submit();
+  ok('2fa code step shown', await until(() => !!$('#au-code')));
+  type('#au-code', '111111'); submit();
+  ok('bad 2fa code message', await until(() => /הקוד/.test($('.auth-msg').textContent)));
+  type('#au-code', '123456'); submit();
   ok('login works', await until(() => $('.home .hero')));
+  ok('device label sent', queries.some((q) => /nitai_login/.test(q) && /"device":"[^"]+"/.test(q)));
   ok('careers scoped per user', w.__fcScope === undefined);
 
   // אורח

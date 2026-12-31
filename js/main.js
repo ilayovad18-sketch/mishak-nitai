@@ -3,10 +3,10 @@ import { escapeHtml, money, $, $$ } from './util.js';
 import { LEAGUES, LEAGUE_KEYS, CLUB_TEMPLATES, POS_HE, buildClub, pickBestXI, FORMATIONS, FORMATION_KEYS, STYLES } from './data.js';
 import * as C from './career.js';
 import { crestImg, kitSwatch, portraitSvg, SKIN } from './art.js';
-import { loadSettings, saveSettings, loadCareers, countCareers, deleteCareer, isPersistent, saveCareer } from './storage.js';
+import { loadSettings, saveSettings, loadCareers, countCareers, deleteCareer, isPersistent, saveCareer, backupOf, restoreBackup } from './storage.js';
 import { openModal, toast, confirmBox } from './ui-kit.js';
 import { mountCareer, renderShell, save, getCareer, showResultModal, afterMatch } from './ui.js';
-import { unlock, setSound, setSpeech, sfx, startMenuMusic, stopMenuMusic, menuMusicOn } from './audio.js';
+import { unlock, setSound, setSpeech, sfx, startMenuMusic, stopMenuMusic, menuMusicOn, CHANNELS, setVolumes, getVolumes, hebrewVoices, setVoicePref, setSpeechRate, testVoice, voiceName } from './audio.js';
 import { renderHome, logoSvg } from './home.js';
 import { recordMatch, loadProfile, ACHIEVEMENTS } from './profile.js';
 import * as Cloud from './cloud.js';
@@ -34,6 +34,9 @@ function applySettings() {
   b.classList.toggle('reduce-motion', !!settings.reduceMotion);
   setSound(settings.sound);
   setSpeech(settings.commentary);
+  setVolumes(settings.volumes || {});
+  setVoicePref(settings.voice || '');
+  setSpeechRate(settings.speechRate || 1);
   saveSettings(settings);
 }
 
@@ -291,7 +294,7 @@ function showLoad() {
   const saves = loadCareers().sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
   const md = openModal(`<h2>📂 קריירות שמורות</h2><div class="save-list">${saves.map((s) => {
     const club = s.clubs && s.clubs[s.club];
-    return `<div class="save-item">${club ? crestImg(club, 42) : ''}<div style="flex:1"><b>${escapeHtml(s.name)}</b> <span class="chip ${s.mode === 'manager' ? 'g' : 'b'}">${s.mode === 'manager' ? 'מאמן' : 'שחקן'}</span><div class="muted" style="font-size:12.5px">${escapeHtml(s.club)} • עונה <bdi class="num">${s.season || 1}</bdi> • ${escapeHtml(C.dayLabel(s.day))} • ${escapeHtml(C.DIFFICULTY[s.difficulty]?.label || '')}</div></div><button class="btn btn-primary btn-sm" data-load="${escapeHtml(s.id)}">טען</button><button class="btn btn-danger btn-sm" data-del="${escapeHtml(s.id)}" aria-label="מחק">🗑</button></div>`;
+    return `<div class="save-item">${club ? crestImg(club, 42) : ''}<div style="flex:1"><b>${escapeHtml(s.name)}</b> <span class="chip ${s.mode === 'manager' ? 'g' : 'b'}">${s.mode === 'manager' ? 'מאמן' : 'שחקן'}</span><div class="muted" style="font-size:12.5px">${escapeHtml(s.club)} • עונה <bdi class="num">${s.season || 1}</bdi> • ${escapeHtml(C.dayLabel(s.day))} • ${escapeHtml(C.DIFFICULTY[s.difficulty]?.label || '')}</div><div class="muted" style="font-size:12px">נשמר לאחרונה: ${s.savedAt ? escapeHtml(new Date(s.savedAt).toLocaleString('he-IL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })) : 'לא ידוע'}</div></div><button class="btn btn-primary btn-sm" data-load="${escapeHtml(s.id)}">טען</button>${backupOf(s.id) ? `<button class="btn btn-ghost btn-sm" data-restore="${escapeHtml(s.id)}" title="חזרה לגרסה הקודמת שנשמרה">↩ גרסה קודמת</button>` : ''}<button class="btn btn-danger btn-sm" data-del="${escapeHtml(s.id)}" aria-label="מחק">🗑</button></div>`;
   }).join('') || '<p class="muted">אין קריירות שמורות במכשיר הזה.</p>'}</div>
   <div class="cloud-box"><div class="row"><b>☁️ שמירות בענן</b><span class="sp"></span><button class="btn btn-ghost btn-sm" id="cloud-refresh">רענן</button></div><div id="cloud-list" class="muted" style="font-size:13.5px">בודק...</div></div>
   <div class="foot"><button class="btn btn-ghost" data-close>סגור</button></div>`);
@@ -320,6 +323,13 @@ function showLoad() {
     const c = loadCareers().find((x) => x.id === b.dataset.load);
     if (!c) return;
     md.close(); openCareer(c);
+  }));
+  $$('[data-restore]', md.m).forEach((b) => b.addEventListener('click', async () => {
+    const bk = backupOf(b.dataset.restore);
+    const when = bk && bk.savedAt ? new Date(bk.savedAt).toLocaleString('he-IL', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+    const ok = await confirmBox('שחזור גרסה קודמת', `הקריירה תחזור לגרסה שנשמרה${when ? ` ב-${when}` : ''}. מה ששיחקת מאז יימחק.`, { ok: 'שחזר' });
+    if (!ok) return;
+    if (restoreBackup(b.dataset.restore)) { toast('הגרסה הקודמת שוחזרה', 'ok'); md.close(); showLoad(); } else toast('השחזור נכשל', 'err');
   }));
   $$('[data-del]', md.m).forEach((b) => b.addEventListener('click', async () => {
     const ok = await confirmBox('מחיקת שמירה', 'הקריירה תימחק לצמיתות. להמשיך?', { ok: 'מחק', danger: true });
@@ -530,6 +540,7 @@ async function playMatch(fx) {
     const mod = await import('./match/engine.js');
     const kits = C.resolveKits(career, fx);
     const trial = career.mode === 'player' && career.playerBenched;
+    if (!trial) { try { fx.parallel = C.prepareParallel(career, fx); save(); } catch (e) { fx.parallel = []; } }
     mod.startMatch({
       root, career, fixture: fx, kits, trial, settings: { ...settings, controlMode: controlMode() },
       difficulty: C.DIFFICULTY[career.difficulty] || C.DIFFICULTY.medium,
@@ -590,20 +601,39 @@ function openSettings() {
       <span class="muted" id="s-cloud" style="font-size:12.5px"></span></div>`}
     <b style="font-size:14px">♿ נגישות</b>
     <div class="row" style="flex-wrap:wrap"><label class="check"><input type="checkbox" id="s-big"> טקסט גדול</label><label class="check"><input type="checkbox" id="s-con"> ניגודיות גבוהה</label><label class="check"><input type="checkbox" id="s-rm"> פחות תנועה והבהובים</label></div>
+    <label class="f">חבילת שידור<select id="s-bc"><option value="modern">מודרנית</option><option value="classic">קלאסית</option><option value="neon">ניאון</option></select></label>
     <label class="f">מצלמת משחק<select id="s-cam"><option value="broadcast">שידור (מומלץ)</option><option value="close">קרובה</option><option value="far">רחבה</option></select></label>
     <div class="row"><label class="check"><input type="checkbox" id="s-sound"> סאונד ואפקטים</label><label class="check"><input type="checkbox" id="s-comm"> שדרנות בעברית</label></div>
+    <b style="font-size:14px">🔊 עוצמת קול לכל סוג צליל</b>
+    <div class="vol-grid">${Object.entries(CHANNELS).map(([k, l]) => `<label class="vol"><span>${escapeHtml(l)}</span><input type="range" min="0" max="100" step="5" data-vol="${k}" value="${Math.round((getVolumes()[k] ?? 1) * 100)}" aria-label="${escapeHtml(l)}"><bdi class="num" data-vn="${k}">${Math.round((getVolumes()[k] ?? 1) * 100)}</bdi></label>`).join('')}</div>
+    <b style="font-size:14px">🎙️ השדרן</b>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><label class="f" style="flex:2;min-width:180px">קול<select id="s-voice"><option value="">הכי טבעי שיש במכשיר</option>${hebrewVoices().map((v) => `<option value="${escapeHtml(v.name)}">${escapeHtml(v.name)}</option>`).join('')}</select></label>
+      <label class="f" style="flex:1;min-width:120px">קצב דיבור<select id="s-rate"><option value="0.9">רגוע</option><option value="1">רגיל</option><option value="1.12">מהיר</option></select></label>
+      <button class="btn btn-ghost btn-sm" id="s-test" type="button" style="align-self:end">▶ השמע דוגמה</button></div>
+    <span class="muted" style="font-size:12.5px">${hebrewVoices().length ? `נמצאו ${hebrewVoices().length} קולות עבריים במכשיר. עכשיו: ${escapeHtml(voiceName() || 'ברירת המחדל')}.` : 'לא נמצא קול עברי במכשיר. בווינדוס ובאנדרואיד אפשר להוסיף קול עברי בהגדרות השפה של המכשיר.'}</span>
     <p class="muted" style="margin:0;font-size:12.5px">כל שינוי נשמר מיד במכשיר הזה. רמת הקושי של קריירה קיימת משתנה גם היא.</p>
   </div><div class="foot"><button class="btn btn-primary" data-close>סיום</button></div>`);
   const m = md.m;
   $('#s-mode', m).value = settings.controlMode; $('#s-joy', m).value = settings.joystickSide; $('#s-size', m).value = settings.touchSize;
-  $('#s-diff', m).value = settings.difficulty; $('#s-q', m).value = settings.quality; $('#s-cam', m).value = settings.camera || 'broadcast'; $('#s-cer', m).checked = settings.ceremony !== false; $('#s-big', m).checked = !!settings.bigText; $('#s-con', m).checked = !!settings.contrast; $('#s-rm', m).checked = !!settings.reduceMotion; $('#s-sound', m).checked = settings.sound; $('#s-comm', m).checked = settings.commentary;
+  $('#s-diff', m).value = settings.difficulty; $('#s-q', m).value = settings.quality; $('#s-cam', m).value = settings.camera || 'broadcast'; $('#s-bc', m).value = settings.broadcast || 'modern'; $('#s-cer', m).checked = settings.ceremony !== false; $('#s-big', m).checked = !!settings.bigText; $('#s-con', m).checked = !!settings.contrast; $('#s-rm', m).checked = !!settings.reduceMotion; $('#s-sound', m).checked = settings.sound; $('#s-comm', m).checked = settings.commentary;
   const upd = () => {
     settings.controlMode = $('#s-mode', m).value; settings.joystickSide = $('#s-joy', m).value; settings.touchSize = $('#s-size', m).value;
-    settings.difficulty = $('#s-diff', m).value; settings.quality = $('#s-q', m).value; settings.camera = $('#s-cam', m).value; settings.ceremony = $('#s-cer', m).checked; settings.bigText = $('#s-big', m).checked; settings.contrast = $('#s-con', m).checked; settings.reduceMotion = $('#s-rm', m).checked; settings.sound = $('#s-sound', m).checked; settings.commentary = $('#s-comm', m).checked;
+    settings.difficulty = $('#s-diff', m).value; settings.quality = $('#s-q', m).value; settings.camera = $('#s-cam', m).value; settings.broadcast = $('#s-bc', m).value; settings.ceremony = $('#s-cer', m).checked; settings.bigText = $('#s-big', m).checked; settings.contrast = $('#s-con', m).checked; settings.reduceMotion = $('#s-rm', m).checked; settings.sound = $('#s-sound', m).checked; settings.commentary = $('#s-comm', m).checked;
     applySettings();
     const c = getCareer(); if (c && !$('#app').classList.contains('hidden')) { c.difficulty = settings.difficulty; save(); }
   };
-  $$('select,input', m).forEach((x) => { if (x.id !== 's-newkey') x.addEventListener('change', upd); });
+  $$('select,input', m).forEach((x) => { if (x.id !== 's-newkey' && !x.dataset.vol && x.id !== 's-voice' && x.id !== 's-rate') x.addEventListener('change', upd); });
+  $$('[data-vol]', m).forEach((r) => r.addEventListener('input', () => {
+    settings.volumes = { ...(settings.volumes || {}), [r.dataset.vol]: +r.value / 100 };
+    $(`[data-vn=${r.dataset.vol}]`, m).textContent = r.value;
+    applySettings();
+    if (r.dataset.vol === 'menu' || r.dataset.vol === 'sfx') sfx(r.dataset.vol === 'menu' ? 'click' : 'kick');
+    if (r.dataset.vol === 'ref') sfx('whistle');
+  }));
+  $('#s-voice', m).value = settings.voice || ''; $('#s-rate', m).value = String(settings.speechRate || 1);
+  $('#s-voice', m).onchange = () => { settings.voice = $('#s-voice', m).value; applySettings(); };
+  $('#s-rate', m).onchange = () => { settings.speechRate = +$('#s-rate', m).value; applySettings(); };
+  $('#s-test', m).onclick = () => { unlock(); testVoice(); };
   const lo = $('#s-logout', m); if (lo) lo.onclick = async () => { await Account.logout(); md.close(); openAuth(); };
   if ($('#s-copy', m)) $('#s-copy', m).onclick = async () => { try { await navigator.clipboard.writeText(Cloud.syncKey()); toast('הקוד הועתק', 'ok'); } catch (e) { toast('סמן את הקוד והעתק ידנית'); } };
   if ($('#s-usekey', m)) $('#s-usekey', m).onclick = () => { if (Cloud.setSyncKey($('#s-newkey', m).value)) { $('#s-key', m).textContent = Cloud.syncKey(); toast('הקוד עודכן. השמירות בענן של הקוד הזה יופיעו בטעינת קריירה.', 'ok'); } else toast('הקוד לא תקין. הוא מתחיל ב-NITAI-', 'err'); };

@@ -50,6 +50,12 @@ export const ERR_HE = {
   too_short: 'המשחק היה קצר מדי כדי להיספר לדירוג',
   bad_score: 'התוצאה לא נראתה תקינה, אז המשחק לא נספר',
   server: 'משהו השתבש בשרת. נסה שוב',
+  not_accepting: 'המשתמש הזה לא מקבל כרגע בקשות חברות',
+  bad_code: 'הקוד מאפליקציית האימות לא נכון. נסה את הקוד שמופיע עכשיו',
+  confirm_needed: 'כדי למחוק צריך לכתוב את המילה מחק',
+  already_on: 'האימות הדו-שלבי כבר פעיל',
+  no_setup: 'צריך להתחיל את ההגדרה מחדש',
+  bad_device: 'המכשיר לא נמצא',
 };
 export const errText = (e) => ERR_HE[(e && e.message) || e] || ERR_HE.server;
 
@@ -103,21 +109,33 @@ export async function register({ username, password, displayName, country, favor
   if (!USERNAME_RE.test(username || '')) throw new Error('bad_username');
   if (!password || password.length < 6) throw new Error('bad_password');
   const pw = await passPrint(username, password);
-  const r = await rpc('nitai_register', { username, password: pw, display_name: displayName || username, country: country || 'ISR', favorite_team: favoriteTeam || '', avatar: avatar || {} });
+  const r = await rpc('nitai_register', { username, password: pw, device: deviceLabel(), display_name: displayName || username, country: country || 'ISR', favorite_team: favoriteTeam || '', avatar: avatar || {} });
   apply({ token: r.token, profile: r.profile });
   safeSetStorage(GUEST, false);
   return r.profile;
 }
 
-export async function login(username, password) {
+export function deviceLabel() {
+  const ua = (globalThis.navigator && navigator.userAgent) || '';
+  const os = /iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'אנדרואיד' : /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'Mac' : /Linux/.test(ua) ? 'Linux' : 'מכשיר';
+  const br = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'דפדפן';
+  return `${br} • ${os}`;
+}
+
+// כניסה. אם יש אימות דו-שלבי ולא נשלח קוד, מחזירים { needCode: true }
+export async function login(username, password, code = '') {
   if (!username || !password) throw new Error('bad_login');
   const pw = await passPrint(username, password);
-  const r = await rpc('nitai_login', { username, password: pw });
+  const r = await rpc('nitai_login', { username, password: pw, code: code || '', device: deviceLabel() });
+  if (r && r.need_code && !r.error) return { needCode: true };
   if (!r || r.error) throw new Error((r && r.error) || 'bad_login');
   apply({ token: r.token, profile: r.profile });
   safeSetStorage(GUEST, false);
   return r.profile;
 }
+
+// אחרי מחיקת חשבון: מנקים את החיבור במכשיר בלי לפנות לשרת
+export function forget() { apply(null); safeSetStorage(GUEST, false); }
 
 export function playAsGuest() { safeSetStorage(GUEST, true); apply(null); }
 

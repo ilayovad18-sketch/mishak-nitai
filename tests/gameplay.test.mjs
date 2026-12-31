@@ -11,7 +11,7 @@ const B = buildClub(CLUB_TEMPLATES.find((t) => t.en === 'Barcelona'), 2);
 const xi = (club, f) => { const byId = Object.fromEntries(club.players.map((p) => [p.id, p])); return pickBestXI(club.players, f).map((id) => ({ ...byId[id] })); };
 const NOIN = { mx: 0, mz: 0, sprint: false, kickPressed: false, kickReleased: false, kickCharge: 0, passPressed: false, skillPressed: false, heightPressed: false, switchPressed: false, aim: null };
 const mk = (fa = '433', fb = '433', ev = {}) => new Sim({ teams: [{ players: xi(A, fa), formation: fa }, { players: xi(B, fb), formation: fb }], diff: DIFFICULTY.medium, onEvent: (t) => { ev[t] = (ev[t] || 0) + 1; } });
-const clearOpp = (sim) => { for (const p of sim.players) if (p.team === 1 && !p.isGK) { p.x = -45; p.z = 30; p.stun = 99; } };
+const clearOpp = (sim) => { for (const p of sim.players) if (p.team === 1 && !p.isGK) { p.x = 52; p.z = 32; p.stun = 99; } };
 
 // 1. תנועה: ריצה וספרינט
 {

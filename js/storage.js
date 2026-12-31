@@ -124,19 +124,50 @@ export function countCareers() {
 }
 
 export function loadCareers() {
-  const list = safeGetStorage(CK(), []);
-  return Array.isArray(list) ? list.map(unpackCareer) : [];
+  const list = safeGetStorage(CK(), null);
+  if (Array.isArray(list)) {
+    const out = [];
+    for (const c of list) { try { out.push(unpackCareer(c)); } catch (e) { const b = c && backupOf(c.id); if (b) out.push(b); } }
+    return out;
+  }
+  // הרשימה נפגמה: משחזרים מהגיבויים
+  const bk = safeGetStorage(BK(), {}) || {};
+  return Object.values(bk).map((c) => { try { return unpackCareer(c); } catch (e) { return null; } }).filter(Boolean);
 }
 
+// שמירה עם גיבוי: הגרסה הקודמת של הקריירה נשמרת בצד, כדי לשחזר אם משהו השתבש
+const BK = () => CK() + '_bak';
+let lastSave = { at: 0, ok: true, error: '' };
+export function lastSaveInfo() { return { ...lastSave }; }
 export function saveCareer(career) {
   const list = safeGetStorage(CK(), []) || [];
   const copy = packCareer(JSON.parse(JSON.stringify(career)));
   if (copy.match) { copy.match.running = false; copy.match.paused = false; }
   copy.savedAt = Date.now();
   const i = list.findIndex((c) => c.id === copy.id);
-  if (i >= 0) list[i] = copy; else list.push(copy);
-  const ok = safeSetStorage(CK(), list);
+  if (i >= 0) {
+    const prev = list[i];
+    // גיבוי לגרסה הקודמת, לכל היותר פעם בשתי דקות כדי שיהיה לאן לחזור
+    const bk = safeGetStorage(BK(), {}) || {};
+    if (!bk[copy.id] || copy.savedAt - (bk[copy.id].savedAt || 0) > 120000) { bk[copy.id] = prev; if (!safeSetStorage(BK(), bk)) safeSetStorage(BK(), { [copy.id]: prev }); }
+    list[i] = copy;
+  } else list.push(copy);
+  let ok = safeSetStorage(CK(), list);
+  if (!ok && canUse()) {
+    // אין מקום: מפנים את הגיבויים ומנסים שוב
+    try { localStorage.removeItem(BK()); } catch (e) { /* ignore */ }
+    ok = safeSetStorage(CK(), list);
+  }
+  lastSave = { at: copy.savedAt, ok, error: ok ? '' : canUse() ? 'full' : 'blocked' };
   return ok;
+}
+export function backupOf(id) { const bk = safeGetStorage(BK(), {}) || {}; return bk[id] ? unpackCareer(bk[id]) : null; }
+export function restoreBackup(id) {
+  const b = backupOf(id);
+  if (!b) return false;
+  const list = (safeGetStorage(CK(), []) || []).filter((c) => c.id !== id);
+  list.push(packCareer(JSON.parse(JSON.stringify(b))));
+  return safeSetStorage(CK(), list);
 }
 
 export function deleteCareer(id) {

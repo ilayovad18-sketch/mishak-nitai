@@ -95,7 +95,7 @@ function sqlErrorOf(x) {
   return m ? m[1] : (/timeout/i.test(text) ? 'timeout' : 'server');
 }
 export async function rpc(fn, p = {}) {
-  if (!/^nitai_[a-z_]+$/.test(fn)) throw new Error('bad_fn');
+  if (!/^nitai_[a-z0-9_]+$/.test(fn)) throw new Error('bad_fn');
   const t = await connect();
   if (t === 'none') throw new Error('offline');
   if (t === 'rest') {

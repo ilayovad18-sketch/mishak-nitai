@@ -298,13 +298,32 @@ function resolveTie(t, hs, as, pens) {
 }
 
 // מסמלץ את כל המשחקים שאינם של המשתמש ביום נתון
+// תוצאות קבועות מראש למשחקים המקבילים באותו מחזור, עם הדקות של השערים, כדי להציג אותם בשידור
+export function prepareParallel(career, fx) {
+  if (!fx || fx.comp !== 'league') return [];
+  const rd = (career.schedule[career.league] || []).find((x) => x.day === fx.day);
+  if (!rd) return [];
+  return rd.matches.filter((m) => m.hs == null && m.h !== career.club && m.a !== career.club).slice(0, 6).map((m) => {
+    if (!m.pre) {
+      const s = simScore(career, m.h, m.a);
+      const goals = [];
+      for (let i = 0; i < s.hs; i++) goals.push({ side: 'h', min: 1 + Math.floor(Math.random() * 89) });
+      for (let i = 0; i < s.as; i++) goals.push({ side: 'a', min: 1 + Math.floor(Math.random() * 89) });
+      m.pre = { hs: s.hs, as: s.as, goals: goals.sort((x, y) => x.min - y.min) };
+    }
+    return { h: m.h, a: m.a, goals: m.pre.goals };
+  });
+}
+
 export function processDay(career, d) {
   for (const lk of LEAGUE_KEYS) {
     for (const rd of career.schedule[lk]) {
       if (rd.day !== d) continue;
       for (const m of rd.matches) {
         if (m.hs != null || m.h === career.club || m.a === career.club) continue;
-        const s = simScore(career, m.h, m.a);
+        // תוצאה שכבר הוצגה בשידור בזמן משחק המשתמש
+        const s = m.pre ? { hs: m.pre.hs, as: m.pre.as } : simScore(career, m.h, m.a);
+        delete m.pre;
         m.hs = s.hs; m.as = s.as;
         applyLeague(career, lk, m.h, m.a, s.hs, s.as);
       }

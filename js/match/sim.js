@@ -154,11 +154,13 @@ export class Sim {
     const userTakes = r.team === this.userTeam && taker === this.controlled;
     const wait = userTakes ? 3.2 : r.kind === 'goalkick' ? 1.4 : 1.1;
     if (r.t > 0.6 && userTakes && input && (input.passPressed || input.kickReleased || input.heightPressed)) {
+      this.restartEnd = { kind: r.kind, t: this.clock };
       this.state = 'play';
       this.restart = null;
       return; // הקלט יטופל בעדכון השחקן הנשלט
     }
     if (r.t > wait) {
+      this.restartEnd = { kind: r.kind, t: this.clock };
       this.state = 'play';
       this.restart = null;
       if (r.kind === 'corner') this.cross(taker);
@@ -203,10 +205,19 @@ export class Sim {
     const hasBall = b.owner === p;
     if (hasBall) {
       if (input.kickReleased) this.shoot(p, input.kickCharge, input.aim, true);
+      else if (input.finessePressed) this.shoot(p, 0.6, input.aim, true, false, true);
+      else if (input.throughPressed) { const t = this.userPassTarget(p, input); if (t) { this.pass(p, t, false, 9); this.emit('through', { p, t }); } }
       else if (input.passPressed) { const t = this.userPassTarget(p, input); if (t) this.pass(p, t, false); }
       else if (input.heightPressed) { const t = this.userPassTarget(p, input, true); if (input.aim && this.inShootingZone(p) && !t) this.shoot(p, 0.55, input.aim, true, true); else if (t) this.lob(p, t); }
       else if (input.skillPressed && p.skillT <= 0) { p.skillT = 0.55; p.act = { type: 'skill', dur: 0.5 }; p.actT = 0; this.emit('skill', { p }); }
     } else {
+      // לחץ: כשמחזיקים את מקש הלחץ, השחקן רץ בעצמו אל הכדור
+      if (input.pressHeld && mag < 0.3) {
+        const tgt = b.owner && b.owner.team !== p.team ? b.owner : b;
+        const ax = tgt.x + (tgt.vx || 0) * 0.25 - p.x, az = tgt.z + (tgt.vz || 0) * 0.25 - p.z, al = len(ax, az) || 1;
+        const ps = this.maxSpeed(p) * (input.sprint && p.stamina > 4 ? SPRINT : 1.08);
+        p.tvx = (ax / al) * ps; p.tvz = (az / al) * ps;
+      }
       if (b.owner && b.owner.team !== p.team) this.tryTackle(p, b.owner, dt);
       if (input.kickPressed && p.kickCd <= 0) this.slideTackle(p);
       if (input.heightPressed) this.tryHeader(p, true);
@@ -258,6 +269,7 @@ export class Sim {
       if (b.owner === p) { this.aiCarrier(p, dt); continue; }
       if (this.state !== 'play') { this.aiShape(p, dt, possTeam); continue; }
       if (!b.owner) {
+        if (b.passTarget === p && b.throughPt && b.leadOf === p) { this.moveTo(p, b.throughPt.x, b.throughPt.z, dt, 1.15, true); if (this.clock > b.leadUntil + 0.4) b.throughPt = null; continue; }
         if (b.passTarget === p) { this.moveTo(p, b.x + b.vx * 0.25, b.z + b.vz * 0.25, dt, 1, true); continue; }
         if (chasers[p.team] === p && !(b.passTarget && b.passTarget.team === p.team && len(b.passTarget.x - b.x, b.passTarget.z - b.z) < len(p.x - b.x, p.z - b.z))) { this.moveTo(p, px, pz, dt, 1, true); this.tryHeader(p, false); continue; }
         this.aiShape(p, dt, possTeam);
@@ -517,6 +529,10 @@ export class Sim {
     b.vy = lofted ? (G * (l / speed)) / 2 : 0.6;
     b.spin = 0; b.shot = null;
     b.passTarget = t; b.lastPasser = p; b.lastPassT = this.clock; b.passPending = p;
+    this.offCheck = t.id != null && t.team === p.team ? this.offsideCheck(p, t) : null;
+    // כדור עומק: המקבל רץ אל הנקודה שאליה הכדור הולך, ולא עוצר אותו מוקדם מדי
+    if (through > 0) { b.throughPt = { x: tx, z: tz }; b.leadOf = t; b.leadUntil = this.clock + (len(t.x - p.x, t.z - p.z) / speed) * 0.85; }
+    else { b.throughPt = null; b.leadOf = null; }
     p.act = { type: 'pass', dur: 0.32, left: this.rng() < 0.3 }; p.actT = 0;
     p.heading = Math.atan2(ndx, ndz);
     this.stats[p.id].passes++;
@@ -526,6 +542,20 @@ export class Sim {
 
   lob(p, t) { this.pass(p, t, true); }
 
+  // ---------- נבדל ----------
+  // לפי החוק: השחקן בחצי של היריבה, לפני הכדור ולפני השחקן האחרון-לפני-אחרון של ההגנה ברגע המסירה.
+  // אין נבדל מזריקת חוץ, מבעיטת שער ומקרן.
+  offsideCheck(p, t) {
+    const re = this.restartEnd;
+    if (re && this.clock - re.t < 0.6 && ['throw', 'goalkick', 'corner'].includes(re.kind)) return null;
+    const d = this.dir(p.team);
+    const defs = this.players.filter((q) => q.team !== p.team).map((q) => q.x * d).sort((a, b) => b - a);
+    const second = defs[1] ?? -HALF_W;
+    const line = Math.max(second, p.x * d, 0);
+    const margin = t.x * d - line;
+    return { team: p.team, recv: t, passer: p, offside: margin > 0.15, margin, lineX: line * d, recvX: t.x, recvZ: t.z, t: this.clock };
+  }
+
   cross(p) {
     const d = this.dir(p.team);
     const mates = this.players.filter((q) => q.team === p.team && q !== p && !q.isGK && q.x * d > 30);
@@ -534,7 +564,7 @@ export class Sim {
     else { const tgt = { x: (HALF_W - 9) * d, z: 0, vx: 0, vz: 0, team: p.team }; this.pass(p, tgt, true); this.ball.passTarget = null; }
   }
 
-  shoot(p, power = 0.7, aim = null, isUser = false, chip = false) {
+  shoot(p, power = 0.7, aim = null, isUser = false, chip = false, finesseShot = false) {
     const b = this.ball;
     const d = this.dir(p.team);
     const gx = HALF_W * d;
@@ -554,16 +584,25 @@ export class Sim {
       this._aiAcc = acc;
     }
     const sho = this.stat(p, 1) / 100;
-    const noise = (1 - sho) * (isUser ? 2.2 : 3.2) * (this.rng() - 0.5) * 2;
+    const noise = (1 - sho) * (isUser ? 2.2 : 3.2) * (finesseShot ? 0.6 : 1) * (this.rng() - 0.5) * 2;
     tz += noise;
     ty = chip ? 2.6 : 0.6 + power * 2.2 + (this.rng() - 0.3) * (1 - sho) * 2.5 + (aim ? 0 : (this.rng() - 0.4) * (1 - (this._aiAcc || 0.7)) * 5);
     if (power > 0.93) ty += 1.4 + this.rng() * 1.6;
     const speed = chip ? 15 : (16 + power * 22) * (this.hasStyle(p, 'power') ? 1.08 : 1);
     const dx = gx - p.x, dz = tz - p.z; const dist = len(dx, dz);
     const tt = dist / speed;
-    const finesse = this.hasStyle(p, 'finesse') && !chip;
+    if (finesseShot) ty = Math.min(ty, 1.9);
+    const finesse = (this.hasStyle(p, 'finesse') || finesseShot) && !chip;
     let spin = 0, offZ = 0;
-    if (finesse) { spin = (tz > p.z ? -1 : 1) * 1.4; offZ = -spin * 0.45 * speed * 0.06 * tt * tt * 0.5 * 10; }
+    if (finesse) {
+      spin = (tz > p.z ? -1 : 1) * (finesseShot ? 1.8 : 1.4);
+      if (finesseShot) {
+        // מכוונים מראש כך שהסיבוב יחזיר את הכדור בדיוק לנקודה שנבחרה
+        let aimZ = tz;
+        for (let it = 0; it < 3; it++) { const endZ = this.curlEnd(p.x, p.z, gx, aimZ, speed, spin); aimZ += tz - endZ; }
+        offZ = aimZ - tz;
+      } else offZ = -spin * 0.45 * speed * 0.06 * tt * tt * 0.5 * 10;
+    }
     const nz = dz + offZ; const nl = len(dx, nz);
     this.release(p);
     b.x = p.x + (dx / nl) * 0.6; b.z = p.z + (nz / nl) * 0.6; b.y = BALL_R + 0.05;
@@ -576,8 +615,23 @@ export class Sim {
     p.act = { type: 'kick', dur: 0.42, left: this.rng() < 0.25 }; p.actT = 0;
     p.heading = Math.atan2(dx, dz);
     this.stats[p.id].shots++;
-    this.emit('shot', { p, power });
+    this.emit('shot', { p, power, finesse: finesseShot });
     this.planSave(p.team === 0 ? 1 : 0);
+  }
+
+  // היכן כדור עם סיבוב יחצה את קו השער, באותה פיזיקה של תנועת הכדור
+  curlEnd(x0, z0, gx, aimZ, speed, spin) {
+    const dx = gx - x0, dz = aimZ - z0, l = len(dx, dz) || 1;
+    let x = x0, z = z0, vx = (dx / l) * speed, vz = (dz / l) * speed, sp = spin;
+    const h = 1 / 180;
+    for (let i = 0; i < 900; i++) {
+      const v = len(vx, vz) || 1;
+      const ax = -vz / v * sp * v * 0.06, az = vx / v * sp * v * 0.06;
+      vx += ax * h; vz += az * h; sp *= Math.pow(0.6, h);
+      x += vx * h; z += vz * h;
+      if ((gx > 0 && x >= gx) || (gx < 0 && x <= gx)) break;
+    }
+    return z;
   }
 
   tryHeader(p, isUser) {
@@ -837,6 +891,16 @@ export class Sim {
   scoreGoal(side) {
     // side: באיזה קצה הכדור נכנס. הקבוצה שתוקפת לכיוון הזה מקבלת שער
     const team = side === 1 ? 0 : 1;
+    const vp = this.varPending; this.varPending = null;
+    const review = vp && vp.team === team && this.clock - vp.t < 15 ? vp : null;
+    if (review && review.offside) {
+      // VAR: היה נבדל בבניית ההתקפה. השער נפסל, בעיטה חופשית להגנה
+      const b0 = this.ball; Object.assign(b0, { vx: 0, vy: 0, vz: 0, shot: null, passTarget: null });
+      this.varInfo = { team, side, ...review, scorer: b0.lastKicker };
+      this.state = 'var'; this.stateT = 0;
+      this.emit('var', this.varInfo);
+      return;
+    }
     this.score[team]++;
     // הפיגור הכי גדול של כל קבוצה במשחק, כדי לזהות מהפך
     if (!this.maxBehind) this.maxBehind = [0, 0];
@@ -847,7 +911,7 @@ export class Sim {
     if (!own && scorer) this.stats[scorer.id].goals++;
     const passer = b.lastPasser && b.lastPasser.team === team && b.lastPasser !== scorer && this.clock - (b.lastPassT || -99) < 8 ? b.lastPasser : null;
     if (passer && !own) this.stats[passer.id].assists++;
-    this.goalInfo = { team, scorer, passer, own, side, z: b.z, y: b.y };
+    this.goalInfo = { team, scorer, passer, own, side, z: b.z, y: b.y, varCheck: review || null };
     this.state = 'goal'; this.stateT = 0;
     b.shot = null; b.passTarget = null;
     for (const p of this.players) { p.dive = null; p.celebrate = null; }
@@ -856,6 +920,13 @@ export class Sim {
       scorer.celebrate = { tx: side * (HALF_W - 6), tz: cornerZ, phase: 'run' };
     }
     this.emit('goal', this.goalInfo);
+  }
+
+  // אחרי החלטת VAR שפסלה שער
+  resumeAfterVar() {
+    const v = this.varInfo; this.varInfo = null;
+    if (!v) return;
+    this.beginRestart('freekick', 1 - v.team, v.x, v.z);
   }
 
   updateCelebration(dt) {
@@ -907,6 +978,7 @@ export class Sim {
     let best = null, bd = 1e9;
     for (const p of this.players) {
       if (p === b.noTouch || p.stun > 0) continue;
+      if (p === b.leadOf && this.clock < b.leadUntil) continue;
       if (p.isGK && p.dive) continue;
       const d = len(p.x - b.x, p.z - b.z);
       const r = p.isGK ? 1.4 : CONTROL_R;
@@ -926,7 +998,14 @@ export class Sim {
     const prevTeam = b.lastTeam;
     if (b.passPending && b.passPending !== best && b.passPending.team === best.team && this.stats[b.passPending.id]) this.stats[b.passPending.id].passOk++;
     b.passPending = null;
-    b.owner = best; b.lastTeam = best.team; b.passTarget = null; b.shot = null; b.spin = 0;
+    b.owner = best; b.lastTeam = best.team; b.passTarget = null; b.shot = null; b.spin = 0; b.throughPt = null; b.leadOf = null;
+    const oc = this.offCheck; this.offCheck = null;
+    if (this.varPending && best.team !== this.varPending.team) this.varPending = null;
+    if (oc && oc.recv === best && this.clock - oc.t < 6) {
+      // השופט עוזר מניף דגל רק כשהנבדל ברור. נבדל צמוד ממשיך, וה-VAR יבדוק אם יהיה שער
+      if (oc.offside && oc.margin > 0.7 && this.state === 'play') { this.emit('offside', oc); this.beginRestart('freekick', 1 - best.team, best.x, best.z); return; }
+      if (oc.margin > -0.6) this.varPending = { ...oc, x: best.x, z: best.z };
+    }
     if (best.team !== prevTeam) this.emit('intercept', { p: best });
     if (best.team === this.userTeam && !this.fixedControl) this.setControlled(best);
   }
