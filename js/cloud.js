@@ -122,7 +122,9 @@ export async function connect() {
   if (transport && transport !== 'none') return transport;
   setStatus({ state: 'connecting' });
   try {
-    await rest('/profiles?select=id&limit=1');
+    // בדיקה קלה מול פונקציה ציבורית של המשחק, שלא תלויה בטבלה מסוימת
+    const r = await withTimeout(fetch(API + '/rpc/nitai_leaderboard', { method: 'POST', headers: { apikey: PUBLISHABLE, 'Content-Type': 'application/json' }, body: JSON.stringify({ p: { kind: 'global', limit: 5 } }) }), 8000);
+    if (!r.ok) throw new Error('rest ' + r.status);
     transport = 'rest';
   } catch (e) {
     try {
