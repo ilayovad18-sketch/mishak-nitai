@@ -7,6 +7,7 @@ import SERIEA from './leagues/seriea.js';
 import LIGUE1 from './leagues/ligue1.js';
 import BUNDESLIGA from './leagues/bundesliga.js';
 import ISRAEL from './leagues/israel.js';
+import { STADIUMS } from './leagues/stadiums.js';
 
 export const LEAGUES = {
   israel: { key: 'israel', name: 'ליגת העל', short: 'ישראל', nation: 'ISR', level: 0.86, flag: ['#ffffff', '#1d4ed8'] },
@@ -53,6 +54,7 @@ for (const lk of Object.keys(RAW)) {
       name: c.he, en: c.n, code: c.code, league: lk, coach: c.coach,
       homeColor: c.c[0], homeShorts: c.c[1], awayColor: c.c[2], awayShorts: c.c[3],
       budgetM: c.b, strength: squadStrength(squad), squad,
+      stadium: (STADIUMS[c.n] || [`אצטדיון ${c.he}`, 25000])[0], capacity: (STADIUMS[c.n] || [0, 25000])[1],
     });
   }
 }
@@ -243,6 +245,14 @@ function looksFor(name, nation, r) {
 
 const PREF_NUMS = { GK: [1, 13, 23, 31], LB: [3, 12, 21], CB: [4, 5, 15, 6, 24], RB: [2, 22, 26], CDM: [6, 16, 18], CM: [8, 14, 16, 20], CAM: [10, 18, 28], LW: [11, 7, 27], RW: [7, 17, 19], ST: [9, 19, 20, 29] };
 
+// האצטדיון של קבוצה, גם בקריירות ששמורות מלפני שנוסף השדה
+export function venueOf(club) {
+  if (!club) return { stadium: '', capacity: 30000 };
+  if (club.stadium) return { stadium: club.stadium, capacity: club.capacity || 30000 };
+  const s = STADIUMS[club.en];
+  return s ? { stadium: s[0], capacity: s[1] } : { stadium: `${club.name} ארנה`, capacity: 30000 };
+}
+
 export function buildClub(t, seed) {
   const r = mulberry32(hashStr(t.name) ^ seed);
   const mix = LEAGUE_NATION_MIX[t.league];
@@ -278,7 +288,7 @@ export function buildClub(t, seed) {
   return {
     name: t.name, en: t.en, code: t.code, league: t.league, coach: t.coach,
     homeColor: t.homeColor, homeShorts: t.homeShorts, awayColor: t.awayColor, awayShorts: t.awayShorts,
-    budgetM: t.budgetM, strength: t.strength,
+    budgetM: t.budgetM, strength: t.strength, stadium: t.stadium, capacity: t.capacity,
     players: ordered, lineup: xi, academy,
   };
 }

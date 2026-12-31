@@ -9,7 +9,7 @@ const CAMS = { far: [31, 42, 0.12, 0.55], broadcast: [21, 29, 0.55, 0.78], close
 // הכדור מוצג קטן יותר מרדיוס הפיזיקה כדי שייראה טבעי ליד השחקנים
 const VIS_R = 0.3;
 import { Sim } from './sim.js';
-import { lineupPlayers } from '../data.js';
+import { lineupPlayers, venueOf } from '../data.js';
 import { escapeHtml } from '../util.js';
 import { sfx, speak, line, startCrowd, stopCrowd, crowdLevel, unlock, playAnthem, stopAnthem, anthemTimeline } from '../audio.js';
 
@@ -61,7 +61,7 @@ class Game {
     const career = this.career;
     const myClub = career.clubs[career.club];
     const opp = career.clubs[this.fixture.opponent];
-    this.myClub = myClub; this.opp = opp;
+    this.myClub = myClub; this.opp = opp; this.venue = venueOf(this.fixture.home ? myClub : opp);
     const copy = (p) => ({ ...p, stats: p.stats.slice(), styles: (p.styles || []).slice() });
     const myXI = lineupPlayers(myClub).map(copy);
     this.bench = myClub.players.filter((p) => !myClub.lineup.includes(p.id)).map(copy);
@@ -88,7 +88,7 @@ class Game {
     unlock();
     startCrowd();
     if (this.settings.ceremony !== false && !this.trial) { this.phase = 'ceremony'; this.setupCeremony(); }
-    else { this.comment(line('intro'), true); sfx('roar'); }
+    else { this.comment(this.venue && this.venue.stadium ? `ערב כדורגל ב${this.venue.stadium}! ${line('intro')}` : line('intro'), true); sfx('roar'); }
     this.last = performance.now();
     this.loop = this.loop.bind(this);
     requestAnimationFrame(this.loop);
@@ -109,7 +109,7 @@ class Game {
     r.innerHTML = `
       <canvas class="gl"></canvas>
       <div class="hud">
-        <div class="scoreboard"><div class="sb-team"><span class="kit" style="background:${L.c}"></span>${escapeHtml(L.code)}</div><div class="sb-score" id="sb-score">0 - 0</div><div class="sb-team">${escapeHtml(R.code)}<span class="kit" style="background:${R.c}"></span></div><div class="sb-clock" id="sb-clock">0'</div><div class="sb-comp">${escapeHtml(this.trial ? 'משחק מבחן' : this.fixture.compLabel)}</div></div>
+        <div class="scoreboard"><div class="sb-team"><span class="kit" style="background:${L.c}"></span>${escapeHtml(L.code)}</div><div class="sb-score" id="sb-score">0 - 0</div><div class="sb-team">${escapeHtml(R.code)}<span class="kit" style="background:${R.c}"></span></div><div class="sb-clock" id="sb-clock">0'</div><div class="sb-comp">${escapeHtml(this.trial ? 'משחק מבחן' : this.fixture.compLabel)}${this.venue && this.venue.stadium ? ` • ${escapeHtml(this.venue.stadium)}` : ''}</div></div>
         <div class="hud-btns"><button class="hud-btn" id="btn-pause" aria-label="השהה">⏸</button>${this.career.mode === 'manager' ? '<button class="hud-btn" id="btn-tactics" aria-label="טקטיקה">☰</button>' : ''}</div>
         <div class="commentary" id="commentary" style="opacity:0"></div>
         <canvas class="radar" id="radar" width="164" height="102"></canvas>
@@ -145,7 +145,9 @@ class Game {
     const scene = new THREE.Scene();
     this.scene = scene;
     this.camera = new THREE.PerspectiveCamera(40, 1, 0.5, 900);
-    this.stadium = buildStadium(scene, { quality: this.low ? 'low' : 'high', homeColor: this.kits.mine.shirt, awayColor: this.kits.theirs.shirt, renderer });
+    const venue = this.venue;
+    const homeKit = this.fixture.home ? this.kits.mine : this.kits.theirs, awayKit = this.fixture.home ? this.kits.theirs : this.kits.mine;
+    this.stadium = buildStadium(scene, { quality: this.low ? 'low' : 'high', homeColor: homeKit.shirt, awayColor: awayKit.shirt, renderer, capacity: venue.capacity, stadiumName: venue.stadium || '', homeName: (this.fixture.home ? this.myClub : this.opp).name, awayName: (this.fixture.home ? this.opp : this.myClub).name });
     // כדור
     this.ballMesh = new THREE.Mesh(new THREE.SphereGeometry(VIS_R, 24, 16), new THREE.MeshStandardMaterial({ map: ballTexture(), roughness: 0.45 }));
     this.ballMesh.castShadow = true;
@@ -278,7 +280,11 @@ class Game {
     });
     const ov = document.createElement('div');
     ov.className = 'ceremony';
-    ov.innerHTML = `<div class="cer-top"><span class="cer-chip">טקס פתיחה</span><b>${escapeHtml(this.myClub.name)}</b> <span class="muted">נגד</span> <b>${escapeHtml(this.oppName)}</b></div>
+    const homeC = this.fixture.home ? this.myClub : this.opp, awayC = this.fixture.home ? this.opp : this.myClub;
+    const coachH = homeC === this.myClub && this.career.mode === 'manager' && !this.career.quick ? this.career.name : homeC.coach;
+    const coachA = awayC === this.myClub && this.career.mode === 'manager' && !this.career.quick ? this.career.name : awayC.coach;
+    ov.innerHTML = `<div class="cer-top"><span class="cer-chip">טקס פתיחה</span><b>${escapeHtml(homeC.name)}</b> <span class="muted">נגד</span> <b>${escapeHtml(awayC.name)}</b></div>
+      <div class="cer-info">🏟️ ${escapeHtml(this.venue.stadium || '')}${this.venue.capacity ? ` • <bdi class="num">${Number(this.venue.capacity).toLocaleString('he-IL')}</bdi> מקומות` : ''}<br>👔 ${escapeHtml(coachH || '')} <span class="muted">מול</span> ${escapeHtml(coachA || '')}</div>
       <div class="cer-lyric" id="cer-lyric" aria-live="polite"></div>
       <button class="btn btn-ghost btn-sm cer-skip" id="cer-skip">דלג לפתיחה ⏭</button>`;
     this.el.slot.appendChild(ov);

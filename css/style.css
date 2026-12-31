@@ -522,3 +522,6 @@ body.reduce-motion *, body.reduce-motion *::before, body.reduce-motion *::after 
 button:focus-visible, select:focus-visible, input:focus-visible, .tab:focus-visible { outline: 3px solid #facc15; outline-offset: 2px; }
 .cloud-box { margin-top: 14px; padding: 12px; border-radius: 14px; border: 1px dashed rgba(56,189,248,.45); background: rgba(56,189,248,.06); display: grid; gap: 8px; }
 .cloud-box .save-item { margin-top: 6px; }
+.ceremony .cer-info { pointer-events: none; margin-top: 10px; background: rgba(5,10,20,.66); border-radius: 14px; padding: 8px 14px; font-size: 14px; text-align: center; line-height: 1.6; }
+.next-match .venue { display: block; margin-top: 6px; font-size: 12px; color: var(--muted, #94a3b8); text-align: center; line-height: 1.4; }
+.next-match .coaches { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 6px 4px; border-top: 1px solid rgba(255,255,255,.08); }

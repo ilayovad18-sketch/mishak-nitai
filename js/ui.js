@@ -1,6 +1,6 @@
 // מעטפת הקריירה וכל הלשוניות.
 import { escapeHtml, money, clamp, $, $$ } from './util.js';
-import { LEAGUES, LEAGUE_KEYS, POS_HE, POSITIONS, FORMATION_433, SLOT_XY, STAT_LABELS, STAT_LABELS_GK, PLAYSTYLES, NATIONS, cardTier, TIER_HE, lineupPlayers, teamStrength, COMPS } from './data.js';
+import { LEAGUES, LEAGUE_KEYS, POS_HE, POSITIONS, FORMATION_433, SLOT_XY, STAT_LABELS, STAT_LABELS_GK, PLAYSTYLES, NATIONS, cardTier, TIER_HE, lineupPlayers, teamStrength, COMPS, venueOf } from './data.js';
 import * as C from './career.js';
 import { crestImg, portraitHtml, kitSwatch, cropImageFile } from './art.js';
 import { saveCareer, savePhoto, isPersistent } from './storage.js';
@@ -90,6 +90,10 @@ function renderView() {
 }
 
 // ===================== משחק =====================
+function coachOf(c) {
+  return c === C.squadOf(career) && career.mode === 'manager' ? career.name : (c.coach || '');
+}
+
 function viewMatch(v) {
   const fx = C.nextFixture(career);
   const club = C.squadOf(career);
@@ -107,9 +111,10 @@ function viewMatch(v) {
       <div class="row"><span class="chip ${fx.comp === 'ucl' ? 'b' : fx.comp === 'cwc' ? 'y' : 'g'}">${escapeHtml(fx.compLabel)}</span><span class="sp"></span><span class="countdown">${isToday ? '⏱ המשחק היום!' : `⏳ בעוד <bdi class="num">${days}</bdi> ימים • ${escapeHtml(C.dayLabel(fx.day))}`}</span></div>
       <div class="vs">
         <div class="team">${crestImg(home, 76)}<b>${escapeHtml(home.name)}</b><span class="muted" style="font-size:12px">דירוג <bdi class="num">${teamStrength(home).toFixed(0)}</bdi></span></div>
-        <div class="mid"><div class="vsx">VS</div><span class="muted" style="font-size:12px">${fx.home ? 'משחק בית' : 'משחק חוץ'}</span></div>
+        <div class="mid"><div class="vsx">VS</div><span class="muted" style="font-size:12px">${fx.home ? 'משחק בית' : 'משחק חוץ'}</span><span class="venue">🏟️ ${escapeHtml(venueOf(home).stadium)}<br><bdi class="num">${venueOf(home).capacity.toLocaleString('he-IL')}</bdi> מקומות</span></div>
         <div class="team">${crestImg(away, 76)}<b>${escapeHtml(away.name)}</b><span class="muted" style="font-size:12px">דירוג <bdi class="num">${teamStrength(away).toFixed(0)}</bdi></span></div>
       </div>
+      <div class="coaches"><span>👔 ${escapeHtml(coachOf(home))}</span><span class="muted">מאמנים</span><span>👔 ${escapeHtml(coachOf(away))}</span></div>
       <div class="row"><b style="font-size:13px">המדים שלי:</b>
         <button class="kit-btn ${career.selectedKit === 'home' ? 'selected' : ''}" data-kit="home">${kitSwatch(club.homeColor, club.homeShorts, 26)} בית</button>
         <button class="kit-btn ${career.selectedKit === 'away' ? 'selected' : ''}" data-kit="away">${kitSwatch(club.awayColor, club.awayShorts, 26)} חוץ</button>

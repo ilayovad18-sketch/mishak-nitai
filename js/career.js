@@ -798,6 +798,7 @@ export function installUltimateClub(clubs, opts, r) {
     name, en: name, code: (opts.clubCode || 'MYT').toUpperCase().slice(0, 4), league, coach: opts.name || 'המאמן',
     homeColor: opts.home || '#7c3aed', homeShorts: opts.homeShorts || '#ffffff', awayColor: opts.away || '#f8fafc', awayShorts: opts.awayShorts || '#7c3aed',
     budgetM: 25, strength: 68, players: [], lineup: [], academy: out.academy || [], custom: true,
+    stadium: (opts.stadiumName || '').trim() || `${name} ארנה`, capacity: 30000,
   };
   const pool = realPool(clubs, name).filter((p) => p.ovr >= 62 && p.ovr <= 73 && p.age <= 33);
   const used = new Set();

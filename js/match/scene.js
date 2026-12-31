@@ -81,7 +81,7 @@ function ledTexture(text, color) {
   return t;
 }
 
-export function buildStadium(scene, { quality = 'high', homeColor = '#22c55e', awayColor = '#38bdf8', renderer = null } = {}) {
+export function buildStadium(scene, { quality = 'high', homeColor = '#22c55e', awayColor = '#38bdf8', renderer = null, capacity = 40000, stadiumName = '', homeName = '', awayName = '' } = {}) {
   const low = quality === 'low';
   scene.background = new THREE.Color('#0b1628');
   scene.fog = new THREE.FogExp2('#0b1628', 0.0028);
@@ -170,36 +170,49 @@ export function buildStadium(scene, { quality = 'high', homeColor = '#22c55e', a
   }
 
   // יציעים עם קהל
+  // גודל היציעים לפי קיבולת האצטדיון האמיתי, והמושבים בצבע קבוצת הבית
+  const seatTint = new THREE.Color(homeColor).lerp(new THREE.Color('#0f172a'), 0.72);
   const standMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.9 });
+  const seatMat = new THREE.MeshStandardMaterial({ color: seatTint, roughness: 0.8 });
   const fanColors = ['#ef4444', '#3b82f6', '#facc15', '#22c55e', '#f8fafc', homeColor, awayColor].map((c) => new THREE.Color(c));
-  const fanGeo = new THREE.BoxGeometry(0.62, 1.05, 0.5);
+  const fanGeo = new THREE.BoxGeometry(0.58, 0.78, 0.44);
+  const headGeo = new THREE.SphereGeometry(0.2, low ? 5 : 7, low ? 4 : 5);
+  const skinTones = ['#f1c9a5', '#e0ac69', '#c68642', '#8d5524', '#5c3a21', '#f5d6c6'].map((c) => new THREE.Color(c));
+  const homeFanCols = [homeColor, homeColor, homeColor, '#f8fafc'].map((c) => new THREE.Color(c));
+  const awayFanCols = [awayColor, awayColor, '#f8fafc'].map((c) => new THREE.Color(c));
   const fanMat = new THREE.MeshLambertMaterial({ color: '#ffffff' });
   const fansData = [];
-  const tiers = low ? 6 : 9;
+  const cap = Math.max(4000, Math.min(90000, capacity || 40000));
+  const tiers = Math.max(4, Math.min(low ? 7 : 14, Math.round(3 + cap / 7000)));
+  const endTiers = Math.max(3, tiers - (cap < 20000 ? 2 : 1));
+  const emptyP = cap < 12000 ? 0.3 : cap < 25000 ? 0.18 : 0.08;
   const sides = [
-    { len: PITCH_W + 30, cx: 0, cz: -(HALF_D + 12), rot: 0 },
-    { len: PITCH_W + 30, cx: 0, cz: HALF_D + 12, rot: Math.PI },
-    { len: PITCH_D + 20, cx: -(HALF_W + 14), cz: 0, rot: Math.PI / 2 },
-    { len: PITCH_D + 20, cx: HALF_W + 14, cz: 0, rot: -Math.PI / 2 },
+    { len: PITCH_W + 30, cx: 0, cz: -(HALF_D + 12), rot: 0, tiers },
+    { len: PITCH_W + 30, cx: 0, cz: HALF_D + 12, rot: Math.PI, tiers },
+    { len: PITCH_D + 20, cx: -(HALF_W + 14), cz: 0, rot: Math.PI / 2, tiers: endTiers },
+    { len: PITCH_D + 20, cx: HALF_W + 14, cz: 0, rot: -Math.PI / 2, tiers: endTiers },
   ];
   const spacing = low ? 1.6 : 1.15;
   for (const s of sides) {
     const grp = new THREE.Group();
     grp.position.set(s.cx, 0, s.cz); grp.rotation.y = s.rot;
+    const tiers = s.tiers;
     for (let t = 0; t < tiers; t++) {
-      const step = new THREE.Mesh(new THREE.BoxGeometry(s.len, 1.2, 2.2), standMat);
+      const step = new THREE.Mesh(new THREE.BoxGeometry(s.len, 1.2, 2.2), t % 2 ? seatMat : standMat);
       step.position.set(0, 0.6 + t * 1.2, -t * 2.2);
       step.receiveShadow = !low;
       grp.add(step);
       const n = Math.floor(s.len / spacing);
       for (let i = 0; i < n; i++) {
-        if (Math.random() < 0.12) continue;
-        fansData.push({ grp, x: -s.len / 2 + i * spacing + (Math.random() - 0.5) * 0.3, y: 1.2 + t * 1.2 + 0.52, z: -t * 2.2 + (Math.random() - 0.5) * 0.4, c: fanColors[Math.floor(Math.random() * fanColors.length)], ph: Math.random() * 6.28, along: i / n });
+        if (Math.random() < emptyP) continue;
+        fansData.push({ grp, x: -s.len / 2 + i * spacing + (Math.random() - 0.5) * 0.3, y: 1.2 + t * 1.2 + 0.4, z: -t * 2.2 + (Math.random() - 0.5) * 0.4, c: (s.rot === Math.PI / 2 && i > n * 0.25 && i < n * 0.75 && Math.random() < 0.8 ? awayFanCols[Math.floor(Math.random() * awayFanCols.length)] : Math.random() < 0.62 ? homeFanCols[Math.floor(Math.random() * homeFanCols.length)] : fanColors[Math.floor(Math.random() * fanColors.length)]), skin: skinTones[Math.floor(Math.random() * skinTones.length)], ph: Math.random() * 6.28, along: i / n });
       }
     }
-    // גג
+    // גג (באצטדיונים קטנים רק ליציע המרכזי)
+    if (cap >= 16000 || s.rot === 0 || s.rot === Math.PI) {
     const roof = new THREE.Mesh(new THREE.BoxGeometry(s.len + 6, 0.6, tiers * 2.2 + 8), new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.6, metalness: 0.4 }));
     roof.position.set(0, tiers * 1.2 + 9, -(tiers * 2.2) / 2 + 1); grp.add(roof);
+    }
     const back = new THREE.Mesh(new THREE.BoxGeometry(s.len + 6, tiers * 1.2 + 9, 0.6), standMat);
     back.position.set(0, (tiers * 1.2 + 9) / 2, -tiers * 2.2 - 0.8); grp.add(back);
     // שלטי לד
@@ -207,6 +220,8 @@ export function buildStadium(scene, { quality = 'high', homeColor = '#22c55e', a
     s.grp = grp;
   }
   const fans = new THREE.InstancedMesh(fanGeo, fanMat, fansData.length);
+  const heads = new THREE.InstancedMesh(headGeo, fanMat, fansData.length);
+  const headUp = new THREE.Vector3(0, 0.58, 0);
   const tmp = new THREE.Object3D();
   const world = new THREE.Vector3();
   fansData.forEach((f, i) => {
@@ -219,12 +234,17 @@ export function buildStadium(scene, { quality = 'high', homeColor = '#22c55e', a
     f.rotY = f.grp.rotation.y;
     fans.setMatrixAt(i, tmp.matrix);
     fans.setColorAt(i, f.c);
+    tmp.position.add(headUp); tmp.updateMatrix();
+    heads.setMatrixAt(i, tmp.matrix);
+    heads.setColorAt(i, f.skin);
   });
+  heads.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(heads);
   fans.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   scene.add(fans);
 
   // שלטי לד סביב המגרש
-  const ledTexts = [['אלוף הכדורגל • ערב של אלופים', '#38bdf8'], ['⚽ כדורגל חי בתלת-ממד', '#22c55e'], ['גביע האלופות • הדרך לגמר', '#facc15'], ['הקהל שלנו • השחקן ה-12', '#f472b6']];
+  const ledTexts = [[stadiumName ? `ברוכים הבאים ל${stadiumName}` : 'משחק ניתאי • ערב של אלופים', '#38bdf8'], [homeName && awayName ? `${homeName} • ${awayName}` : '⚽ כדורגל חי בתלת-ממד', '#22c55e'], ['משחק ניתאי • ערב של אלופים', '#facc15'], ['הקהל שלנו • השחקן ה-12', '#f472b6']];
   const leds = [];
   const ledMats = ledTexts.map(([t, c]) => new THREE.MeshBasicMaterial({ map: ledTexture(t, c), toneMapped: false }));
   for (const [x, z, ry, len] of [[0, -(HALF_D + 3.2), 0, PITCH_W], [0, HALF_D + 3.2, Math.PI, PITCH_W], [-(HALF_W + 4), 0, Math.PI / 2, PITCH_D - 20], [HALF_W + 4, 0, -Math.PI / 2, PITCH_D - 20]]) {
@@ -283,8 +303,11 @@ export function buildStadium(scene, { quality = 'high', homeColor = '#22c55e', a
       tmp.scale.set(1, 1 + jump * 0.3, 1);
       tmp.updateMatrix();
       fans.setMatrixAt(i, tmp.matrix);
+      tmp.position.y += 0.58 * (1 + jump * 0.3); tmp.scale.set(1, 1, 1); tmp.updateMatrix();
+      heads.setMatrixAt(i, tmp.matrix);
     }
     fans.instanceMatrix.needsUpdate = true;
+    heads.instanceMatrix.needsUpdate = true;
     // לד מתגלגל ומתחלף
     for (const l of leds) l.mat.map.offset.x = (t * 0.06 * (l.idx % 2 ? 1 : -1)) % 1;
     ledTimer += dt;
