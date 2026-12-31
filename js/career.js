@@ -1,6 +1,8 @@
 // מנוע הקריירה: יצירה, לוח שנה, משחקים, טבלאות, עצי נוקאאוט, כלכלה וחוקי התקדמות.
 import { LEAGUES, LEAGUE_KEYS, buildWorld, makeFreeAgents, makeScoutPool, teamStrength, lineupPlayers, makePlayer, playerValue, playerSalary, rankClubs, COMPS, pickBestXI, formationOf } from './data.js';
 import { mulberry32, rint, clamp, pick, shuffle, colorDist, uid, money } from './util.js';
+import { ensureMgmt, lvl, gateIncome, afterMatchInjuries, applyPromotion, migrateWorld, installCustomClub, BUDGET_PRESETS, setupCost, clearInjuredFromLineup } from './club.js';
+import { tickDecisions, effectsAfterMatch, effectsOnDay, effectsNewSeason } from './decisions.js';
 
 export const YEAR = 2027;
 export const MONTHS_HE = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
@@ -56,6 +58,7 @@ function buildLeagueSchedule(career, r) {
   const sched = {};
   for (const lk of LEAGUE_KEYS) {
     const teams = Object.values(career.clubs).filter((c) => c.league === lk).map((c) => c.name);
+    if (teams.length < 2) { sched[lk] = []; continue; }
     const rounds = roundRobin(teams, r);
     const R = rounds.length;
     sched[lk] = rounds.map((m, i) => ({ day: SAT0 + 7 * Math.round(1 + (i * 45) / Math.max(1, R - 1)), matches: m.map(([h, a]) => ({ h, a, hs: null, as: null })) }));
@@ -81,12 +84,14 @@ function buildBracket(names, days, label, r) {
 
 function buildBrackets(career, r) {
   const ranked = rankClubs(career.clubs);
+  // קבוצה מליגה שנייה לא נכנסת לגביע האלופות ולמונדיאל
+  const top = (LEAGUES[career.clubs[career.club].league].level || 1) >= 0.85;
   let ucl = ranked.slice(0, 16);
-  if (!ucl.includes(career.club)) ucl[15] = career.club;
+  if (top && !ucl.includes(career.club)) ucl[15] = career.club;
   const perLeague = [];
   for (const lk of LEAGUE_KEYS) perLeague.push(...ranked.filter((n) => career.clubs[n].league === lk).slice(0, 3));
   let cwc = perLeague.slice(0, 15);
-  if (!cwc.includes(career.club)) cwc.push(career.club);
+  if (top && !cwc.includes(career.club)) cwc.push(career.club);
   else cwc.push(ranked.find((n) => !cwc.includes(n)));
   return { ucl: buildBracket(ucl, UCL_DAYS, COMPS.ucl.label, r), cwc: buildBracket(cwc, CWC_DAYS, COMPS.cwc.label, r) };
 }
@@ -122,6 +127,15 @@ export function nextFixture(career) {
 function makeObjectives(career) {
   const st = teamStrength(career.clubs[career.club]);
   const rank = Object.values(career.clubs).filter((c) => c.league === career.league).sort((a, b) => teamStrength(b) - teamStrength(a)).findIndex((c) => c.name === career.club) + 1;
+  if (LEAGUES[career.league].second) {
+    const n = Object.values(career.clubs).filter((c) => c.league === career.league).length;
+    const up = rank <= 4 || career.budgetPreset === 'big';
+    return [
+      { id: 'table', text: up ? 'לעלות לליגת העל (שני המקומות הראשונים)' : 'לסיים בחצי העליון של הטבלה', target: up ? 2 : Math.ceil(n / 2), done: false },
+      { id: 'youth', text: 'לקדם לפחות כישרון נוער אחד לסגל הבוגר', target: 1, progress: 0, done: false },
+      { id: 'profit', text: 'להרוויח €1M ממכירות שחקנים', target: 1, progress: 0, done: false },
+    ];
+  }
   return [
     { id: 'table', text: rank <= 2 ? 'לזכות באליפות הליגה' : rank <= 4 ? 'לסיים בשלושת המקומות הראשונים' : 'לסיים בחצי העליון של הטבלה', target: rank <= 2 ? 1 : rank <= 4 ? 3 : 3, done: false },
     { id: 'youth', text: 'לקדם לפחות כישרון נוער אחד לסגל הבוגר', target: 1, progress: 0, done: false },
@@ -134,6 +148,7 @@ export function createCareer(opts) {
   const r = mulberry32(seed);
   const clubs = buildWorld(seed);
   if (opts.ultimate) opts = { ...opts, club: installUltimateClub(clubs, opts, r) };
+  if (opts.custom) opts = { ...opts, mode: 'manager', league: opts.custom.league || 'leumit', club: installCustomClub(clubs, { ...opts, seed }, r) };
   const career = {
     id: 'career_' + Date.now(),
     version: 5,
@@ -185,8 +200,23 @@ export function createCareer(opts) {
     ultimate: !!opts.ultimate,
     packsOpened: 0,
     training: { focus: 'balanced', intensity: 2, log: [] },
+    created: !!opts.custom,
+    board: 60,
+    fans: 60,
+    decisions: { pending: null, next: 9, log: [], count: 0 },
+    effects: [],
   };
   if (opts.ultimate) career.budgetM = 25;
+  if (opts.mode === 'manager') ensureMgmt(career);
+  if (opts.custom) {
+    const cfg = opts.custom;
+    const pre = BUDGET_PRESETS[cfg.budget] || BUDGET_PRESETS.normal;
+    const lv = { training: 1, youth: 1, medical: 1, assistant: 1, fitness: 1, scout: 1, ...(cfg.levels || {}) };
+    career.mgmt = { facilities: { training: lv.training, youth: lv.youth, medical: lv.medical }, staff: { assistant: lv.assistant, fitness: lv.fitness, scout: lv.scout } };
+    career.budgetM = Math.max(0.5, Math.round((pre.budgetM - setupCost(lv) - (cfg.stadiumCost || 0)) * 10) / 10);
+    career.board = pre.board; career.fans = 55;
+    career.budgetPreset = cfg.budget || 'normal';
+  }
   const club = clubs[opts.club];
   if (opts.mode === 'player') {
     const p = makePlayer({ pos: opts.pos || 'ST', ovr: 70, age: 18, nation: LEAGUES[opts.league].nation, r, club: club.name, idPrefix: 'u' });
@@ -207,6 +237,9 @@ export function createCareer(opts) {
     career.playerContract = { club: club.name, yearsLeft: 3, salaryM: 0.6 };
     career.talkPartner = club.coach;
     career.talkLog = [{ sender: 'npc', author: club.coach, text: `ברוך הבא ל${club.name}, ${career.name}! אני ${club.coach}, המאמן שלך. תעבוד קשה באימונים ותקבל דקות.` }];
+  } else if (opts.custom) {
+    career.talkPartner = 'יו״ר המועדון';
+    career.talkLog = [{ sender: 'npc', author: 'יו״ר המועדון', text: `${career.name}, ברוך הבא ל${club.name}! המועדון נולד היום ומתחיל ב${LEAGUES[career.league].name}. ${(BUDGET_PRESETS[career.budgetPreset] || BUDGET_PRESETS.normal).text}. יש לך ${money(career.budgetM)} לרכש.` }];
   } else if (opts.ultimate) {
     career.talkPartner = 'המנהל המקצועי';
     career.talkLog = [{ sender: 'npc', author: 'המנהל המקצועי', text: `${career.name}, הקבוצה החדשה שלך ${club.name} מוכנה! יש לך €25M לחבילות, קניות ומכירות. תבנה סגל של אלופים.` }];
@@ -239,7 +272,7 @@ function poisson(l, r) {
 export function clubPower(career, name) {
   const c = career.clubs[name];
   let s = teamStrength(c) * (LEAGUES[c.league].level * 0.5 + 0.5);
-  if (name === career.club && career.mode === 'manager') s += (career.morale - 60) / 20;
+  if (name === career.club && career.mode === 'manager') s += (career.morale - 60) / 20 + (lvl(career, 'assistant') - 3) * 0.3;
   return s;
 }
 
@@ -269,7 +302,7 @@ function applyLeague(career, lk, h, a, hs, as) {
 }
 
 export function sortedTable(career, lk) {
-  return Object.entries(career.standings[lk]).map(([name, s]) => ({ name, ...s, gd: s.gf - s.ga }))
+  return Object.entries(career.standings[lk] || {}).map(([name, s]) => ({ name, ...s, gd: s.gf - s.ga }))
     .sort((x, y) => y.pts - x.pts || y.gd - x.gd || y.gf - x.gf || x.name.localeCompare(y.name, 'he'));
 }
 
@@ -317,7 +350,7 @@ export function prepareParallel(career, fx) {
 
 export function processDay(career, d) {
   for (const lk of LEAGUE_KEYS) {
-    for (const rd of career.schedule[lk]) {
+    for (const rd of career.schedule[lk] || []) {
       if (rd.day !== d) continue;
       for (const m of rd.matches) {
         if (m.hs != null || m.h === career.club || m.a === career.club) continue;
@@ -363,7 +396,12 @@ export function jumpToNextMatch(career) {
   const f = nextFixture(career);
   if (!f) return { ok: false, reason: 'none' };
   let guard = 0;
-  while (career.day < f.day && guard++ < 400) { const r = advanceDay(career); if (!r.ok) break; }
+  while (career.day < f.day && guard++ < 400) {
+    const r = advanceDay(career); if (!r.ok) break;
+    // עוצרים כשמגיעה החלטה חדשה, או ביום האחרון להחליט
+    const d = career.decisions && career.decisions.pending;
+    if (d && (d.day === career.day || career.day >= d.deadline)) { if (career.day >= d.deadline) d.seen = false; return { ok: true, stoppedFor: 'decision' }; }
+  }
   return { ok: true };
 }
 
@@ -372,6 +410,7 @@ function dailyEvents(career) {
   if (career.mode === 'player' && career.day % 9 === 0 && career.playerForm >= 74 && Math.random() < 0.35) generateOffer(career);
   if (career.day === 166) addNews(career, 'חלון ההעברות של הקיץ נפתח!');
   if (career.day === 46) addNews(career, 'חלון ההעברות של ינואר נסגר.');
+  if (career.mode === 'manager') { effectsOnDay(career); tickDecisions(career); }
 }
 
 export function generateOffer(career) {
@@ -431,7 +470,13 @@ export function recordUserResult(career, fx, myGoals, oppGoals, extra = {}) {
   if (career.mode === 'manager') {
     const cup = fx.comp !== 'league';
     out.reward = won ? (cup ? 8 : 4) : drew ? 2 : 1;
-    career.budgetM += out.reward;
+    // בליגה שנייה פרסי הכסף קטנים בהרבה
+    if (LEAGUES[career.clubs[club].league].second) out.reward = Math.round(out.reward * 0.3 * 10) / 10;
+    // משחק בית: הכנסות מכרטיסים לפי גודל האצטדיון והקהל
+    if (fx.home) { out.gate = gateIncome(career, career.clubs[club]); out.reward = Math.round((out.reward + out.gate) * 10) / 10; }
+    career.budgetM = Math.round((career.budgetM + out.reward) * 10) / 10;
+    career.fans = clamp((career.fans ?? 60) + (won ? 2 : drew ? 0 : -2), 0, 100);
+    career.board = clamp((career.board ?? 60) + (won ? 1 : drew ? 0 : -1), 0, 100);
     career.morale = clamp(career.morale + (won ? 6 : drew ? 0 : -7), 10, 100);
     if (cup && won) out.notes.push('עלייה לשלב הבא!');
   } else {
@@ -440,8 +485,15 @@ export function recordUserResult(career, fx, myGoals, oppGoals, extra = {}) {
   // התקדמות עייפות ויכולת
   const myClub = career.clubs[club];
   lineupPlayers(myClub).forEach((p) => { p.stamina = clamp((p.stamina ?? 100) - rint(6, 14), 40, 100); });
-  myClub.players.forEach((p) => { if (!myClub.lineup.includes(p.id)) p.stamina = clamp((p.stamina ?? 100) + 18, 40, 100); });
+  const fit = career.mode === 'manager' ? (lvl(career, 'fitness') - 3) * 2 : 0;
+  lineupPlayers(myClub).forEach((p) => { p.stamina = clamp((p.stamina ?? 100) + fit, 40, 100); });
+  myClub.players.forEach((p) => { if (!myClub.lineup.includes(p.id)) p.stamina = clamp((p.stamina ?? 100) + 18 + fit, 40, 100); });
   fx.played = true;
+  for (const n of afterMatchInjuries(career)) out.notes.push(n);
+  if (career.mode === 'manager') {
+    for (const n of effectsAfterMatch(career, myGoals, oppGoals)) out.notes.push(n);
+    if (out.gate) out.notes.push(`🎟️ הכנסות מכרטיסים: ${money(out.gate)}`);
+  }
   const tr = applyTraining(career);
   if (tr.length) out.notes.push(`🏋️ אימונים: ${tr.slice(0, 3).join(', ')}${tr.length > 3 ? ` ועוד ${tr.length - 3}` : ''}`);
   // לאחר המשחק מסמלצים את שאר המשחקים של אותו יום
@@ -553,6 +605,14 @@ export function newSeason(career) {
   for (const lk of LEAGUE_KEYS) summary[lk] = sortedTable(career, lk)[0]?.name;
   const myPos = sortedTable(career, career.league).findIndex((r) => r.name === career.club) + 1;
   if (summary[career.league] === career.club) career.trophies.push({ season: career.season, name: LEAGUES[career.league].name });
+  const leagueSize = sortedTable(career, career.league).length;
+  const oldLeague = career.league;
+  // סיכום ההנהלה לפי היעד בטבלה
+  if (career.mode === 'manager') {
+    const tObj = (career.objectives || []).find((o) => o.id === 'table');
+    if (tObj) career.board = clamp((career.board ?? 60) + (myPos > 0 && myPos <= tObj.target ? 12 : -10), 0, 100);
+  }
+  const promo = applyPromotion(career, sortedTable, addNews);
   const r = mulberry32(career.seed + career.season * 977);
   for (const c of Object.values(career.clubs)) {
     for (const p of c.players) {
@@ -563,9 +623,11 @@ export function newSeason(career) {
       p.stamina = 100;
     }
     c.academy = c.academy.filter(Boolean);
-    while (c.academy.length < 4) {
+    const mine = c.name === career.club && career.mode === 'manager';
+    const yl = mine ? lvl(career, 'youth') : 3;
+    while (c.academy.length < (mine && yl >= 4 ? 5 : 4)) {
       const y = makePlayer({ pos: pick(['ST', 'CM', 'CB', 'LW', 'RW', 'GK'], r), ovr: clamp(c.strength - rint(14, 22, r), 45, 70), age: 16, nation: LEAGUES[c.league].nation, r, club: c.name, idPrefix: 'y' });
-      y.pot = clamp(y.ovr + rint(12, 26, r), y.ovr + 8, 93);
+      y.pot = clamp(y.ovr + rint(12, 26, r) + (yl - 3) * 2, y.ovr + 8, 93);
       c.academy.push(y);
     }
   }
@@ -578,14 +640,25 @@ export function newSeason(career) {
   career.freeAgents = makeFreeAgents(career.seed + career.season);
   const keep = career.scoutPool.filter((s) => s.revealed && !career.purchasedIds.includes(s.id));
   career.scoutPool = keep.concat(makeScoutPool(career.seed + career.season, 8 - Math.min(keep.length, 4)));
-  if (career.mode === 'manager') { career.objectives = makeObjectives(career); career.budgetM += 15; }
+  let wages = [];
+  if (career.mode === 'manager') {
+    wages = effectsNewSeason(career, myPos, leagueSize);
+    // בקיץ הקהל וההנהלה נרגעים חלקית לקראת עונה חדשה
+    career.fans = Math.round((career.fans ?? 60) + (55 - (career.fans ?? 60)) * 0.35);
+    career.objectives = makeObjectives(career);
+    // תקציב העונה מההנהלה: לפי רמת הליגה ולפי האמון שלה בך
+    const grant = Math.round(15 * (LEAGUES[career.league].level || 0.8) * (0.6 + (career.board ?? 60) / 125) * 10) / 10;
+    career.budgetM = Math.round((career.budgetM + grant) * 10) / 10;
+    if ((career.board ?? 60) < 20) addNews(career, '⚠️ ההנהלה מאבדת סבלנות. עונה חלשה נוספת ותהיה בבעיה.');
+  }
   rebuildFixtures(career);
   addNews(career, `עונה ${career.season} יוצאת לדרך! בעונה שעברה סיימת במקום ${myPos}.`);
-  return { summary, myPos };
+  return { summary, myPos, promoted: promo.mine && promo.mine.up ? LEAGUES[career.league].name : null, relegated: promo.mine && !promo.mine.up ? LEAGUES[career.league].name : null, oldLeague, wages };
 }
 
 // ---- מדים ומניעת התנגשות ----
 export function kitColors(club, kit) {
+  if (kit === 'third' && club.thirdColor) return { shirt: club.thirdColor, shorts: club.thirdShorts || club.homeShorts };
   return kit === 'away' ? { shirt: club.awayColor, shorts: club.awayShorts } : { shirt: club.homeColor, shorts: club.homeShorts };
 }
 
@@ -733,8 +806,9 @@ export function academyPromote(career, yid) {
 export function scoutReveal(career, sid) {
   const s = career.scoutPool.find((p) => p.id === sid);
   if (!s || s.revealed) return { ok: false };
-  if (career.budgetM < s.scoutCostM) return { ok: false, reason: 'budget' };
-  career.budgetM -= s.scoutCostM;
+  const cost = career.mode === 'manager' ? Math.max(1, s.scoutCostM - (lvl(career, 'scout') >= 4 ? 1 : 0)) : s.scoutCostM;
+  if (career.budgetM < cost) return { ok: false, reason: 'budget' };
+  career.budgetM -= cost;
   s.revealed = true;
   return { ok: true, player: s };
 }
@@ -915,7 +989,8 @@ export function applyTraining(career) {
     if (room <= 0 && p.age > 23) continue;
     const ageF = p.age <= 20 ? 1.6 : p.age <= 23 ? 1.25 : p.age <= 27 ? 0.8 : p.age <= 30 ? 0.45 : 0.2;
     const userF = p.isUser ? 1.3 : 1;
-    p.trainProg = (p.trainProg || 0) + 0.075 * I.gain * ageF * userF * (room > 0 ? 1 : 0.3) * (0.7 + Math.random() * 0.6);
+    const facF = career.mode === 'manager' ? 0.8 + 0.1 * lvl(career, 'training') : 1;
+    p.trainProg = (p.trainProg || 0) + 0.075 * I.gain * facF * ageF * userF * (room > 0 ? 1 : 0.3) * (0.7 + Math.random() * 0.6);
     if (p.trainProg >= 1) {
       p.trainProg -= 1;
       for (const i of F.stats) p.stats[i] = clamp(p.stats[i] + (F.stats.length <= 2 ? 2 : 1), 25, 99);
@@ -950,3 +1025,11 @@ export function setTactics(career, t) {
   const club = career.clubs[career.club];
   club.tactics = { pressure: 1, line: 0, ...(club.tactics || {}), ...t };
 }
+
+// עדכון קריירה שנשמרה בגרסה קודמת: הליגה הלאומית, ניהול המועדון וההחלטות
+export function migrateCareer(career) {
+  const changed = migrateWorld(career, simScore, applyLeague, SAT0);
+  if (career.mode === 'manager') clearInjuredFromLineup(career.clubs[career.club]);
+  return changed;
+}
+export function matchReady(career) { clearInjuredFromLineup(career.clubs[career.club]); }

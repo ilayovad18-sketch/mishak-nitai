@@ -676,7 +676,7 @@ class Game {
     this.updateParallel();
     // שירה ומחיאות כפיים של הקהל מדי פעם
     this.chantT = (this.chantT ?? 14) - dt;
-    if (this.chantT <= 0) { const k = Math.random() < 0.6 ? 'clap' : 'song'; chant(k); if (k === 'song' && this.stadium.raiseScarves) this.stadium.raiseScarves(5); this.chantT = 22 + Math.random() * 16; }
+    if (this.chantT <= 0) { const hc = this.fixture.home ? this.myClub : this.opp; const pref = hc && hc.chant; const k = pref && Math.random() < 0.6 ? pref : Math.random() < 0.6 ? 'clap' : 'song'; chant(k); if (k === 'song' && this.stadium.raiseScarves) this.stadium.raiseScarves(5); this.chantT = 22 + Math.random() * 16; }
     if (sim.state === 'end' && this.phase === 'live') this.startEnd();
   }
 

@@ -8,6 +8,7 @@ import SERIEA from './leagues/seriea.js';
 import LIGUE1 from './leagues/ligue1.js';
 import BUNDESLIGA from './leagues/bundesliga.js';
 import ISRAEL from './leagues/israel.js';
+import LEUMIT from './leagues/leumit.js';
 import { STADIUMS } from './leagues/stadiums.js';
 
 export const LEAGUES = {
@@ -17,7 +18,10 @@ export const LEAGUES = {
   seriea: { key: 'seriea', name: 'הסרייה א׳', short: 'איטליה', nation: 'ITA', level: 0.97, flag: ['#009246', '#ce2b37'] },
   bundesliga: { key: 'bundesliga', name: 'הבונדסליגה', short: 'גרמניה', nation: 'GER', level: 0.97, flag: ['#111111', '#dd0000'] },
   ligue1: { key: 'ligue1', name: 'הליגה הצרפתית', short: 'צרפת', nation: 'FRA', level: 0.95, flag: ['#002395', '#ed2939'] },
+  leumit: { key: 'leumit', name: 'הליגה הלאומית', short: 'ישראל 2', nation: 'ISR', level: 0.74, flag: ['#1d4ed8', '#ffffff'], second: 'israel' },
 };
+// עלייה וירידה: שתי הראשונות בליגה השנייה מחליפות את שתי האחרונות בליגה שמעליה
+export const PROMOTION = [{ upper: 'israel', lower: 'leumit', n: 2 }];
 export const LEAGUE_KEYS = Object.keys(LEAGUES);
 export const DATA_NOTE = 'סגלים אמיתיים לעונת 2026-27 לפי ויקיפדיה (נבדק 30.12.2026). הדירוגים, הגילים, המחירים והסמלים הם של המשחק ולא רשמיים.';
 
@@ -122,6 +126,7 @@ const LEAGUE_NATION_MIX = {
   seriea: ['ITA', 'ITA', 'ITA', 'ITA', 'ARG', 'BRA', 'FRA', 'SEN', 'NED', 'URU'],
   bundesliga: ['GER', 'GER', 'GER', 'GER', 'FRA', 'NED', 'JPN', 'BEL', 'NGA', 'ENG'],
   ligue1: ['FRA', 'FRA', 'FRA', 'FRA', 'SEN', 'CIV', 'ALG', 'MAR', 'BRA', 'POR'],
+  leumit: ['ISR', 'ISR', 'ISR', 'ISR', 'ISR', 'ISR', 'ISR', 'NGA', 'SEN', 'BRA', 'POR'],
 };
 
 export const POSITIONS = ['GK', 'LB', 'CB', 'RB', 'CDM', 'CM', 'CAM', 'LW', 'RW', 'ST'];
@@ -262,6 +267,26 @@ function looksFor(name, nation, r) {
 const PREF_NUMS = { GK: [1, 13, 23, 31], LB: [3, 12, 21], CB: [4, 5, 15, 6, 24], RB: [2, 22, 26], CDM: [6, 16, 18], CM: [8, 14, 16, 20], CAM: [10, 18, 28], LW: [11, 7, 27], RW: [7, 17, 19], ST: [9, 19, 20, 29] };
 
 // האצטדיון של קבוצה, גם בקריירות ששמורות מלפני שנוסף השדה
+// סגל מומצא לקבוצה (ליגה שנייה או מועדון חדש): 22 שחקנים סביב דירוג נתון
+const GEN_SHAPE = ['GK', 'GK', 'LB', 'LB', 'CB', 'CB', 'CB', 'CB', 'RB', 'RB', 'CDM', 'CDM', 'CM', 'CM', 'CM', 'CAM', 'LW', 'LW', 'RW', 'RW', 'ST', 'ST'];
+export function genSquad(seedKey, level, nations, r0) {
+  const r = r0 || mulberry32(hashStr(seedKey) ^ 0x1e0);
+  return GEN_SHAPE.map((pos, i) => {
+    const nation = nations ? pick(nations, r) : 'ISR';
+    const top = i % 7 === 0 ? 3 : 0;
+    return { name: makeName(NATIONS[nation] ? nation : 'ISR', r), pos, nation, ovr: clamp(level + rint(-5, 3, r) + top, 45, 80), age: rint(18, 33, r) };
+  });
+}
+for (const c of LEUMIT) {
+  if (CLUB_TEMPLATES.some((t) => t.en === c.n)) continue;
+  const squad = genSquad(c.n, c.s, LEAGUE_NATION_MIX.leumit);
+  CLUB_TEMPLATES.push({
+    name: c.he, en: c.n, code: c.code, league: 'leumit', coach: c.coach, fictional: true,
+    homeColor: c.c[0], homeShorts: c.c[1], awayColor: c.c[2], awayShorts: c.c[3],
+    budgetM: c.b, strength: squadStrength(squad), squad, stadium: c.st[0], capacity: c.st[1],
+  });
+}
+
 export function venueOf(club) {
   if (!club) return { stadium: '', capacity: 30000 };
   if (club.stadium) return { stadium: club.stadium, capacity: club.capacity || 30000 };

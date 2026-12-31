@@ -4,6 +4,7 @@ import { loadPhotos } from './storage.js';
 
 export const SKIN = { light: '#f1c9a5', tan: '#d9a77a', med: '#b98258', dark: '#6b4428' };
 
+export const CREST_SHAPES = 5, CREST_PATTERNS = 6;
 const SHAPES = [
   'M50 4 L92 16 L88 62 Q80 86 50 98 Q20 86 12 62 L8 16 Z',
   'M50 3 Q86 8 92 20 L90 58 Q84 84 50 98 Q16 84 10 58 L8 20 Q14 8 50 3 Z',
@@ -30,22 +31,26 @@ const EMBLEMS = [
   // לפיד
   '<path d="M46 50 h8 l-2 18 h-4 Z" fill="#f8fafc" stroke="#0b1220" stroke-width="2"/><path d="M50 30 q9 9 4 18 h-8 q-5-9 4-18 Z" fill="#f97316" stroke="#0b1220" stroke-width="2"/>',
 ];
+export const CREST_EMBLEMS = ['כדור', 'כוכב', 'כתר', 'מגדל', 'ברק', 'גלים', 'כנפיים', 'לפיד'];
 
 export function crestSvg(club, size = 40) {
   const h = hashStr(club.en || club.name) >>> 0;
-  const a = club.homeColor || '#1d4ed8', b = club.homeShorts && club.homeShorts !== a ? club.homeShorts : (club.awayColor || '#f8fafc');
+  const cc = club.crest || null; // סמל שהמשתמש עיצב: צורה, דוגמה, סמליל וצבעים
+  const a = (cc && cc.c1) || club.homeColor || '#1d4ed8';
+  const b = (cc && cc.c2) || (club.homeShorts && club.homeShorts !== a ? club.homeShorts : (club.awayColor || '#f8fafc'));
   const id = 'cr' + (h % 1000003);
-  const round = h % 4 === 2;
-  const shape = round ? 'M50 4 A46 46 0 1 1 49.9 4 Z' : SHAPES[(h >>> 3) % SHAPES.length];
+  const round = cc ? cc.shape === 4 : h % 4 === 2;
+  const shape = round ? 'M50 4 A46 46 0 1 1 49.9 4 Z' : SHAPES[cc ? (cc.shape % SHAPES.length) : (h >>> 3) % SHAPES.length];
   const inner = round ? 'M50 17 A33 33 0 1 1 49.9 17 Z' : shape;
-  const pat = (h >>> 5) % 5;
+  const pat = cc ? cc.pat % 6 : (h >>> 5) % 5;
   let deco = '';
   if (pat === 0) deco = `<path d="M30 0 h12 v100 h-12 Z M58 0 h12 v100 h-12 Z" fill="${b}"/>`; // פסים אנכיים
   else if (pat === 1) deco = `<path d="M0 0 H50 V100 H0 Z" fill="${b}"/>`; // חצוי
   else if (pat === 2) deco = `<path d="M-10 70 L70 -10 H96 L-10 96 Z" fill="${b}"/>`; // אלכסון
   else if (pat === 3) deco = `<path d="M0 0 H100 V30 H0 Z" fill="${b}"/>`; // ראש בצבע שני
+  else if (pat === 5) deco = ''; // חלק
   else deco = `<path d="M50 0 L100 0 L100 100 L50 100 Z M0 0 L50 0 L50 100 L0 100 Z" fill="none"/><path d="M0 0 H34 V34 H0 Z M66 0 H100 V34 H66 Z M34 34 H66 V68 H34 Z M0 68 H34 V100 H0 Z M66 68 H100 V100 H66 Z" fill="${b}" opacity=".9"/>`; // משבצות
-  const emb = EMBLEMS[(h >>> 9) % EMBLEMS.length];
+  const emb = EMBLEMS[cc ? cc.emb % EMBLEMS.length : (h >>> 9) % EMBLEMS.length];
   const code = escapeHtml(club.code || '');
   const ring = round ? `<path id="${id}r" d="M50 89 A39 39 0 1 1 50.1 89" fill="none"/><text font-family="Inter,Arial,sans-serif" font-weight="900" font-size="9.5" letter-spacing="1.5" fill="#fff"><textPath href="#${id}r" startOffset="50%" text-anchor="middle">${escapeHtml((club.en || club.name).toUpperCase().slice(0, 26))}</textPath></text>` : '';
   const banner = round ? '' : `<path d="M14 72 H86 L82 80 L86 88 H14 L18 80 Z" fill="#0b1220" opacity=".88"/><text x="50" y="84.5" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-weight="900" font-size="12" letter-spacing="1" fill="#fff">${code}</text>`;
@@ -65,7 +70,7 @@ export function crestUrl(club) {
 let crestSeq = 0;
 const crestCache = new Map();
 export function crestImg(club, size = 40) {
-  const key = (club.en || club.name) + '|' + club.homeColor + '|' + club.homeShorts + '|' + club.code;
+  const key = (club.en || club.name) + '|' + club.homeColor + '|' + club.homeShorts + '|' + club.code + '|' + (club.crest ? JSON.stringify(club.crest) : '');
   let svg = crestCache.get(key);
   if (!svg) { svg = crestSvg(club, 100); crestCache.set(key, svg); }
   const n = ++crestSeq;

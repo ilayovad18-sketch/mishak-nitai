@@ -2,11 +2,12 @@
 import { escapeHtml, money, $, $$ } from './util.js';
 import { LEAGUES, LEAGUE_KEYS, CLUB_TEMPLATES, POS_HE, buildClub, pickBestXI, FORMATIONS, FORMATION_KEYS, STYLES } from './data.js';
 import * as C from './career.js';
-import { crestImg, kitSwatch, portraitSvg, SKIN } from './art.js';
+import { crestImg, kitSwatch, portraitSvg, SKIN, CREST_EMBLEMS } from './art.js';
+import * as ClubM from './club.js';
 import { loadSettings, saveSettings, loadCareers, countCareers, deleteCareer, isPersistent, saveCareer, backupOf, restoreBackup } from './storage.js';
 import { openModal, toast, confirmBox } from './ui-kit.js';
 import { mountCareer, renderShell, save, getCareer, showResultModal, afterMatch } from './ui.js';
-import { unlock, setSound, setSpeech, sfx, startMenuMusic, stopMenuMusic, menuMusicOn, CHANNELS, setVolumes, getVolumes, hebrewVoices, setVoicePref, setSpeechRate, testVoice, voiceName } from './audio.js';
+import { unlock, chant, setSound, setSpeech, sfx, startMenuMusic, stopMenuMusic, menuMusicOn, CHANNELS, setVolumes, getVolumes, hebrewVoices, setVoicePref, setSpeechRate, testVoice, voiceName } from './audio.js';
 import { renderHome, logoSvg } from './home.js';
 import { recordMatch, loadProfile, ACHIEVEMENTS } from './profile.js';
 import * as Cloud from './cloud.js';
@@ -63,6 +64,7 @@ function showEntry() {
       kickoff: () => { go(); showQuickMatch(); },
       career: () => { go(); chooseCareer(); },
       ultimate: () => { go(); showStudio('ultimate'); },
+      create: () => { go(); showCreateClub(); },
       tournament: () => { go(); showTournament(); },
       training: () => { go(); showTraining(); },
       clubs: () => { go(); comingSoon('משחק עם חבר', 'שני שחקנים על אותו מכשיר, כל אחד עם קבוצה משלו. זה השלב הבא בתוכנית, והוא עוד לא מוכן.'); },
@@ -399,6 +401,98 @@ function showStudio(mode) {
       sfx('reveal');
       openCareer(career);
       toast(`הקריירה של ${career.name} התחילה!`, 'ok');
+    });
+  };
+  render();
+}
+
+// ===================== יצירת מועדון מאפס =====================
+const CC_STEPS = [['id', '🪪', 'זהות'], ['crest', '🛡️', 'סמל'], ['kits', '👕', 'תלבושות'], ['stadium', '🏟️', 'אצטדיון וקהל'], ['money', '💰', 'תקציב וצוות'], ['go', '🚀', 'סיכום']];
+const STADIUM_SIZES = [[5000, 0, 'מגרש קטן'], [12000, 2, 'אצטדיון עירוני'], [20000, 5, 'אצטדיון מודרני']];
+function showCreateClub() {
+  const st = {
+    step: 'id', manager: 'איתי כהן', name: 'הכוכבים של ניתאי', code: 'NIT', nickname: 'הסגולים', city: 'עמק השלום', founded: 2027, motto: 'ביחד עד הסוף',
+    crest: { shape: 0, pat: 2, emb: 1, c1: '#7c3aed', c2: '#facc15' },
+    home: '#7c3aed', homeShorts: '#ffffff', away: '#f8fafc', awayShorts: '#7c3aed', third: '#111827', thirdShorts: '#facc15',
+    stadium: 'ארנת הכוכבים', size: 0, chant: 'song', budget: 'normal', league: 'leumit',
+    levels: { training: 1, youth: 1, medical: 1, assistant: 1, fitness: 1, scout: 1 },
+  };
+  const entry = $('#entry');
+  const preview = () => ({ name: st.name, en: st.name, code: st.code, homeColor: st.home, homeShorts: st.homeShorts, awayColor: st.away, awayShorts: st.awayShorts, crest: st.crest });
+  const spent = () => Math.round((ClubM.setupCost(st.levels) + STADIUM_SIZES[st.size][1]) * 10) / 10;
+  const left = () => Math.round(((ClubM.BUDGET_PRESETS[st.budget].budgetM) - spent()) * 10) / 10;
+  const colorRow = (pairs) => `<div class="row" style="flex-wrap:wrap;gap:10px">${pairs.map(([k, l]) => `<label class="row" style="gap:6px;font-weight:700;font-size:13px">${l}<input type="color" data-cc="${k}" value="${st[k]}" style="width:44px;height:34px;border:0;background:none;padding:0"></label>`).join('')}</div>`;
+  const optRow = (key, list, cur) => `<div class="opt-row">${list.map(([v, l]) => `<button class="opt ${String(cur) === String(v) ? 'on' : ''}" data-ccopt="${key}" data-v="${v}">${l}</button>`).join('')}</div>`;
+  const body = () => {
+    if (st.step === 'id') return `<div class="grid" style="gap:10px">
+      <div class="row" style="align-items:end"><label class="f" style="flex:2">שם המועדון<input type="text" data-cct="name" maxlength="24" value="${escapeHtml(st.name)}"></label><label class="f" style="flex:1">קיצור (3 אותיות)<input type="text" data-cct="code" maxlength="4" dir="ltr" value="${escapeHtml(st.code)}"></label></div>
+      <div class="row" style="align-items:end"><label class="f" style="flex:1">כינוי<input type="text" data-cct="nickname" maxlength="28" value="${escapeHtml(st.nickname)}"></label><label class="f" style="flex:1">עיר<input type="text" data-cct="city" maxlength="24" value="${escapeHtml(st.city)}"></label><label class="f" style="flex:0.7">שנת הקמה<input type="number" data-cct="founded" min="1880" max="2027" value="${st.founded}"></label></div>
+      <label class="f">המוטו של המועדון<input type="text" data-cct="motto" maxlength="60" value="${escapeHtml(st.motto)}"></label>
+      <label class="f">שם המאמן (אתה)<input type="text" data-cct="manager" maxlength="28" value="${escapeHtml(st.manager)}"></label></div>`;
+    if (st.step === 'crest') return `<div class="grid" style="gap:12px">
+      <div><b class="lbl">צורה</b>${optRow('shape', [[0, 'מגן קלאסי'], [1, 'מגן מעוגל'], [3, 'מגן ישר'], [4, 'תג עגול']], st.crest.shape)}</div>
+      <div><b class="lbl">דוגמה</b>${optRow('pat', [[0, 'פסים'], [1, 'חצוי'], [2, 'אלכסון'], [3, 'ראש צבעוני'], [4, 'משבצות'], [5, 'חלק']], st.crest.pat)}</div>
+      <div><b class="lbl">סמליל</b>${optRow('emb', CREST_EMBLEMS.map((n, i) => [i, n]), st.crest.emb)}</div>
+      <div><b class="lbl">צבעים</b><div class="row" style="gap:10px"><label class="row" style="gap:6px;font-weight:700;font-size:13px">ראשי<input type="color" data-crc="c1" value="${st.crest.c1}" style="width:44px;height:34px;border:0;background:none;padding:0"></label><label class="row" style="gap:6px;font-weight:700;font-size:13px">משני<input type="color" data-crc="c2" value="${st.crest.c2}" style="width:44px;height:34px;border:0;background:none;padding:0"></label></div></div></div>`;
+    if (st.step === 'kits') return `<div class="grid" style="gap:12px">
+      <div><b class="lbl">תלבושת בית</b>${colorRow([['home', 'חולצה'], ['homeShorts', 'מכנסיים']])}</div>
+      <div><b class="lbl">תלבושת חוץ</b>${colorRow([['away', 'חולצה'], ['awayShorts', 'מכנסיים']])}</div>
+      <div><b class="lbl">תלבושת שלישית</b>${colorRow([['third', 'חולצה'], ['thirdShorts', 'מכנסיים']])}</div>
+      <div class="row" style="gap:16px;justify-content:center">${[['home', 'homeShorts', 'בית'], ['away', 'awayShorts', 'חוץ'], ['third', 'thirdShorts', 'שלישית']].map(([a, b, l]) => `<div class="grid" style="justify-items:center;gap:4px">${kitSwatch(st[a], st[b], 64)}<span class="muted">${l}</span></div>`).join('')}</div></div>`;
+    if (st.step === 'stadium') return `<div class="grid" style="gap:12px">
+      <label class="f">שם האצטדיון<input type="text" data-cct="stadium" maxlength="30" value="${escapeHtml(st.stadium)}"></label>
+      <div><b class="lbl">גודל</b>${optRow('size', STADIUM_SIZES.map(([cap, cost, l], i) => [i, `${l} • ${cap.toLocaleString('he-IL')} מקומות${cost ? ` • ${money(cost)}` : ' • חינם'}`]), st.size)}<p class="muted" style="margin:6px 0 0;font-size:13px">אצטדיון גדול יותר מכניס יותר כסף מכל משחק בית.</p></div>
+      <div><b class="lbl">השיר של הקהל</b>${optRow('chant', Object.entries(ClubM.CHANTS), st.chant)}<button class="btn btn-ghost btn-sm" id="cc-hear" style="margin-top:6px">🔊 לשמוע</button></div></div>`;
+    if (st.step === 'money') {
+      const lvRow = (group) => Object.entries(group).map(([k, f]) => `<div class="cc-lv"><span>${f.icon} <b>${f.label}</b><br><span class="muted" style="font-size:12px">${f.help}</span></span><span class="sp"></span>${[1, 2, 3, 4, 5].map((n) => `<button class="lv-dot ${st.levels[k] >= n ? 'on' : ''}" data-lv="${k}" data-n="${n}" aria-label="רמה ${n}">${n}</button>`).join('')}</div>`).join('');
+      return `<div class="grid" style="gap:12px">
+      <div><b class="lbl">תקציב פתיחה</b>${optRow('budget', Object.entries(ClubM.BUDGET_PRESETS).map(([k, b]) => [k, `${b.label} • ${money(b.budgetM)}`]), st.budget)}<p class="muted" style="margin:6px 0 0;font-size:13px">${escapeHtml(ClubM.BUDGET_PRESETS[st.budget].text)}.</p></div>
+      <div><b class="lbl">מתקנים</b>${lvRow(ClubM.FACILITIES)}</div>
+      <div><b class="lbl">צוות מקצועי</b>${lvRow(ClubM.STAFF)}</div>
+      <div class="banner ${left() < 0.5 ? 'warn' : 'info'}">כל רמה מעל 1 עולה כסף מתקציב הפתיחה. נשאר לרכש: <b><bdi class="num">${money(Math.max(0.5, left()))}</bdi></b></div></div>`;
+    }
+    return `<div class="grid" style="gap:10px">
+      <div><b class="lbl">באיזו ליגה מתחילים?</b>${optRow('league', [['leumit', 'הליגה הלאומית (מומלץ)'], ['israel', 'ליגת העל (קשה)']], st.league)}<p class="muted" style="margin:6px 0 0;font-size:13px">${st.league === 'leumit' ? 'שתי הראשונות עולות לליגת העל בסוף העונה.' : 'הקבוצה מחליפה את החלשה בליגה, ושתי האחרונות יורדות.'}</p></div>
+      <div class="card" style="font-size:14px;line-height:1.7"><b>${escapeHtml(st.name)}</b> (${escapeHtml(st.code)}) • ${escapeHtml(st.nickname)} • ${escapeHtml(st.city)} • נוסד <bdi class="num">${st.founded}</bdi><br>"${escapeHtml(st.motto)}"<br>🏟️ ${escapeHtml(st.stadium)} • <bdi class="num">${STADIUM_SIZES[st.size][0].toLocaleString('he-IL')}</bdi> מקומות • ${escapeHtml(ClubM.CHANTS[st.chant])}<br>💰 נשאר לרכש <bdi class="num">${money(Math.max(0.5, left()))}</bdi> • 22 שחקנים חדשים ו-${st.levels.youth >= 3 ? 4 : 3} כישרונות באקדמיה</div></div>`;
+  };
+  const render = () => {
+    const pv = preview();
+    const i = CC_STEPS.findIndex((s) => s[0] === st.step);
+    shellOf(entry).innerHTML = `
+      <div class="row" style="margin-bottom:12px"><button class="btn btn-ghost btn-sm" id="cc-back">→ חזרה</button><h2 style="font-size:24px;font-weight:900">🏗️ מועדון חדש מאפס</h2></div>
+      <nav class="cc-steps">${CC_STEPS.map(([k, ic, l], j) => `<button class="cc-step ${k === st.step ? 'on' : ''} ${j < i ? 'done' : ''}" data-step="${k}">${ic} ${l}</button>`).join('')}</nav>
+      <div class="studio"><div class="card">${body()}</div>
+        <div class="grid" style="gap:12px;align-content:start"><div class="card preview-card cc-preview"><div class="cc-crest">${crestImg(pv, 132)}</div><b style="font-size:20px">${escapeHtml(st.name)}</b><span class="muted">${escapeHtml(st.nickname || '')}</span><div class="row" style="margin-top:8px;justify-content:center">${kitSwatch(st.home, st.homeShorts, 38)}${kitSwatch(st.away, st.awayShorts, 38)}${kitSwatch(st.third, st.thirdShorts, 38)}</div><span class="muted" style="font-size:12.5px;margin-top:6px">🏟️ ${escapeHtml(st.stadium)} • <bdi class="num">${STADIUM_SIZES[st.size][0].toLocaleString('he-IL')}</bdi></span></div>
+          <div class="row">${i > 0 ? '<button class="btn btn-ghost" id="cc-prev">הקודם</button>' : ''}<span class="sp"></span>${i < CC_STEPS.length - 1 ? '<button class="btn btn-blue" id="cc-next">הבא ←</button>' : '<button class="btn btn-primary btn-lg" id="cc-start">🚀 הקם את המועדון</button>'}</div></div></div>`;
+    const sh = entry.querySelector('.entry-shell');
+    $('#cc-back', sh).onclick = () => showEntry();
+    $$('[data-step]', sh).forEach((b) => b.addEventListener('click', () => { st.step = b.dataset.step; sfx('click'); render(); }));
+    const prev = $('#cc-prev', sh); if (prev) prev.onclick = () => { st.step = CC_STEPS[i - 1][0]; render(); };
+    const next = $('#cc-next', sh); if (next) next.onclick = () => { st.step = CC_STEPS[i + 1][0]; sfx('click'); render(); };
+    $$('[data-cct]', sh).forEach((inp) => inp.addEventListener('change', () => {
+      const k = inp.dataset.cct; let v = inp.value.trim();
+      if (k === 'code') v = (v || 'NEW').toUpperCase().slice(0, 4);
+      if (k === 'founded') v = Math.max(1880, Math.min(2027, parseInt(v, 10) || 2027));
+      if (k === 'name' && !v) v = 'המועדון שלי';
+      st[k] = v; render();
+    }));
+    $$('[data-cc]', sh).forEach((inp) => inp.addEventListener('change', () => { st[inp.dataset.cc] = inp.value; render(); }));
+    $$('[data-crc]', sh).forEach((inp) => inp.addEventListener('change', () => { st.crest = { ...st.crest, [inp.dataset.crc]: inp.value }; render(); }));
+    $$('[data-ccopt]', sh).forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.ccopt, v = b.dataset.v;
+      if (['shape', 'pat', 'emb'].includes(k)) st.crest = { ...st.crest, [k]: +v };
+      else if (k === 'size') st.size = +v;
+      else st[k] = v;
+      sfx('click'); render();
+    }));
+    $$('[data-lv]', sh).forEach((b) => b.addEventListener('click', () => { st.levels = { ...st.levels, [b.dataset.lv]: +b.dataset.n }; sfx('click'); render(); }));
+    const hear = $('#cc-hear', sh); if (hear) hear.onclick = () => { unlock(); chant(st.chant); };
+    const go = $('#cc-start', sh); if (go) go.addEventListener('click', () => {
+      const custom = { name: st.name, code: st.code, nickname: st.nickname, city: st.city, founded: st.founded, motto: st.motto, crest: st.crest, home: st.home, homeShorts: st.homeShorts, away: st.away, awayShorts: st.awayShorts, third: st.third, thirdShorts: st.thirdShorts, stadium: st.stadium, capacity: STADIUM_SIZES[st.size][0], stadiumCost: STADIUM_SIZES[st.size][1], chant: st.chant, budget: st.budget, league: st.league, levels: st.levels };
+      const career = C.createCareer({ name: st.manager || 'איתי כהן', mode: 'manager', custom, difficulty: settings.difficulty, commentary: settings.commentary, skin: 'tan', hair: 'short' });
+      sfx('reveal');
+      openCareer(career);
+      toast(`${career.club} נולד! בהצלחה ב${LEAGUES[career.league].name}`, 'ok');
     });
   };
   render();
