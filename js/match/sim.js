@@ -127,8 +127,12 @@ export class Sim {
     taker.vx = taker.vz = 0;
     this.restart = { kind, team, taker, t: 0 };
     this.state = 'restart'; this.stateT = 0;
+    if (this.humanTeams.includes(team) && this.fixedControl && kind === 'freekick' && this.controlled && this.controlled.team === team && !this.controlled.isGK && len(this.controlled.x - x, this.controlled.z - z) < 14 && this.controlled !== taker) {
+      const me = this.controlled; me.x = taker.x; me.z = taker.z; me.vx = me.vz = 0; taker.x -= Math.sign(x || 1) * 2.5; taker = me; b.owner = me;
+    }
+    this.restart = { kind, team, taker, t: 0 };
     if (this.humanTeams.includes(team) && !this.fixedControl) this.setControlled(taker);
-    this.emit('restart', { kind, team });
+    this.emit('restart', { kind, team, user: this.humanTeams.includes(team) && taker === (this.ctrl ? this.ctrl[team] : this.controlled) });
   }
 
   // ---------- צעד סימולציה ----------
@@ -181,7 +185,8 @@ export class Sim {
     b.owner = taker;
     // שאר השחקנים מתמקמים
     const userTakes = r.team === this.userTeam && taker === this.controlled;
-    const wait = userTakes ? (r.kind === 'penalty' ? 9 : 3.2) : r.kind === 'goalkick' ? 1.4 : r.kind === 'penalty' ? 2.2 : 1.1;
+    const wait = userTakes ? (r.kind === 'penalty' ? 9 : r.kind === 'freekick' || r.kind === 'corner' ? 12 : 3.2) : r.kind === 'goalkick' ? 1.4 : r.kind === 'penalty' ? 2.2 : 1.1;
+    if (userTakes && input && input.kickHeld) r.t = Math.min(r.t, wait - 0.5);
     if (r.kind === 'penalty') {
       this.placeForPenalty();
       if (userTakes && r.t > 0.8 && input && (input.kickReleased || input.finessePressed)) { this.restartEnd = { kind: 'penalty', t: this.clock }; this.state = 'play'; this.restart = null; return; }

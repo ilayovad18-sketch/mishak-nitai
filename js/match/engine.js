@@ -13,6 +13,7 @@ import { applyConditions, pickConditions, pitchFor, WEATHER, TIMES } from './wea
 import { glovesColor } from '../player-pro.js';
 import * as Store from '../store.js';
 import { lineupPlayers, venueOf, STYLES, FORMATION_KEYS, formationOf } from '../data.js';
+import { ratingFromStats, formBadge } from '../form.js';
 import { escapeHtml, colorDist } from '../util.js';
 import { crestImg } from '../art.js';
 import { sfx, speak, line, startCrowd, stopCrowd, crowdLevel, unlock, playAnthem, stopAnthem, anthemTimeline, chant, goalSong, startMenuMusic, stopMenuMusic, crowdCheer } from '../audio.js';
@@ -468,6 +469,21 @@ class Game {
     if (this.mobile) this.camera.setViewOffset(w, h, 0, Math.round(h * (this.portrait ? 0.14 : 0.1)), w, h);
     else if (this.camera.clearViewOffset) this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
+    this.syncRotateHint();
+  }
+  // בטלפון לאורך: הצעה לסובב לרוחב, כי רואים יותר מהמגרש. אפשר לסגור ולהמשיך לאורך
+  syncRotateHint() {
+    if (!this.root) return;
+    let dismissed = false; try { dismissed = localStorage.getItem('nitai_rotate_ok') === '1'; } catch (e) { /* ignore */ }
+    const want = this.mobile && this.portrait && !dismissed && !this.rotateClosed && !this.ended;
+    if (want && !this.rotateEl) {
+      const d = document.createElement('div');
+      d.className = 'rotate-hint';
+      d.innerHTML = '<div class="rh-ico">📱↻</div><b>סובבו את הטלפון לרוחב</b><span>ככה רואים יותר מהמגרש והכפתורים לא מסתירים את המשחק</span><div class="row" style="gap:8px;justify-content:center"><button class="btn btn-ghost btn-sm" data-rh="ok">להמשיך לאורך</button><button class="btn btn-ghost btn-sm" data-rh="never">לא להציג שוב</button></div>';
+      d.querySelector('[data-rh=ok]').onclick = () => { this.rotateClosed = true; this.syncRotateHint(); };
+      d.querySelector('[data-rh=never]').onclick = () => { try { localStorage.setItem('nitai_rotate_ok', '1'); } catch (e) { /* ignore */ } this.syncRotateHint(); };
+      this.root.appendChild(d); this.rotateEl = d;
+    } else if (!want && this.rotateEl) { this.rotateEl.remove(); this.rotateEl = null; }
   }
 
   // ---------------- קלט ----------------
@@ -976,6 +992,7 @@ class Game {
       case 'added': this.showAdded(d.mins); break;
       case 'foul': { sfx('whistle'); this.flagUp = d.penalty ? this.t + 1.5 : this.flagUp; const nm = d.p.data ? d.p.data.name.split(' ').slice(-1)[0] : ''; if (!d.card) this.comment(d.penalty ? 'השופט מצביע על הנקודה הלבנה!' : `עבירה${nm ? ` של ${nm}` : ''}. בעיטה חופשית`, false, d.penalty ? 'excited' : 'calm'); break; }
       case 'card': this.showCard(d); break;
+      case 'restart': if (d.user && d.team === 0 && d.kind === 'freekick' && !this.drill) this.flash(this.mobile ? '🚩 בעיטה חופשית: כפתור בעיטה לשער, או כפתור מסירה למסירה' : '🚩 בעיטה חופשית: J לבעיטה לשער (החזקה לעוצמה), K למסירה'); break;
       case 'penalty': { if (this.phase === 'shootout' || this.drill) { if (d.team === 0) this.flash(this.mobile ? 'כוונו עם הג׳ויסטיק ולחצו בעיטה' : 'כוונו עם החצים ולחצו J'); break; } this.banner('פנדל!', true); sfx('roar'); const tk = d.taker && d.taker.data ? d.taker.data.name : ''; this.notify('pen', 'פנדל', tk ? `${tk} ניגש לנקודה` : ''); if (d.team === 0) this.flash(this.mobile ? 'כוונו עם הג׳ויסטיק ולחצו בעיטה' : 'כוונו עם החצים ולחצו J'); setTimeout(() => { if (!this.destroyed) this.clearBanner(); }, 1600); break; }
       case 'half': sfx('whistle', 2); this.comment(line('half'), true); this.phase = 'halftime'; this.phaseT = 0; this.banner('מחצית', true); this.statsDue = true; break;
       case 'end': break;
@@ -1162,6 +1179,17 @@ class Game {
     this.aimLine.computeLineDistances();
     this.aimLine.visible = true;
     if (!this.aimHintShown) { this.aimHintShown = true; this.flash(this.mobile ? '🎯 כוונו עם הג׳ויסטיק, החזיקו בעיטה לעוצמה ושחררו' : '🎯 כוונו עם העכבר, החזיקו J לעוצמה ושחררו'); }
+  }
+
+  // ---------------- ציונים לשחקנים שלך (למד הביצועים) ----------------
+  liveRating(p) {
+    const s = this.sim, x = s.stats[p.id];
+    return ratingFromStats(x, { isGK: p.isGK, pos: p.data && p.data.pos, won: Math.sign(s.score[0] - s.score[1]), conceded: s.score[1], minutesShare: Math.min(1, (s.min || 0) / 90) });
+  }
+  teamRatings() {
+    const out = {};
+    for (const p of this.sim.players) if (p.team === 0 && p.data && p.data.id != null && !p.off) { const r = this.liveRating(p); if (r != null) out[p.data.id] = r; }
+    return out;
   }
 
   // ---------------- שחקן המשחק ----------------
@@ -1571,6 +1599,7 @@ class Game {
       sfx('click');
       const res = { cards: this.sim.cards.map((c) => ({ ...c, name: this.sim.players[c.id].data.name, team: c.team })), fouls: this.sim.fouls.slice(), my, op, rating: rt.rating, userGoals: rt.goals || 0, userAssists: rt.assists || 0, oppName: this.fixture.opponent, team: this.sim.teamStats(0), oppTeam: this.sim.teamStats(1), realSeconds: Math.round((performance.now() - (this.startedAt || performance.now())) / 1000), comeback: !!(this.sim.maxBehind && this.sim.maxBehind[0] > 0 && my > op), fitness: this.sim.fitnessReport(0), injuries: this.sim.injuries.filter((x) => x.team === 0) };
       if (this.pens) res.pens = this.fixture.home ? this.pens : [this.pens[1], this.pens[0]];
+      res.ratings = this.teamRatings();
       this.finish(res);
     });
   }
@@ -1627,9 +1656,9 @@ class Game {
         <div><b style="font-size:12.5px">לחץ הגנתי</b><div class="opt-row" style="margin-top:4px">${[[0.7, 'נמוך'], [1, 'רגיל'], [1.3, 'גבוה']].map(([v, l]) => `<button class="opt ${sim.tactics.pressure === v ? 'on' : ''}" data-pr="${v}">${l}</button>`).join('')}</div></div>
         <div><b style="font-size:12.5px">קו הגנה</b><div class="opt-row" style="margin-top:4px">${[[-1, 'נמוך'], [0, 'רגיל'], [1, 'גבוה']].map(([v, l]) => `<button class="opt ${sim.tactics.line === v ? 'on' : ''}" data-ln="${v}">${l}</button>`).join('')}</div></div>
         <div><b style="font-size:12.5px">חילופים (<bdi class="num">${sim.subsUsed}/5</bdi>) • בחר שחקן ואז מחליף</b></div>
-        <div class="grid" style="gap:4px">${mine.map((p) => `<div class="sub-row ${selSlot === p.slot ? 'sel' : ''} ${p.hurt ? 'hurt' : ''}" data-slot="${p.slot}"><span>${p.hurt ? '🩹 ' : ''}<bdi class="num">${p.data.num}</bdi> ${escapeHtml(p.data.name)} <span class="muted">${p.data.pos}</span></span><div class="meter ${p.stamina < 45 ? 'low' : p.stamina < 70 ? 'mid' : ''}"><i style="width:${Math.round(p.stamina)}%"></i></div><bdi class="num sub-st">${Math.round(p.stamina)}%</bdi></div>`).join('')}</div>
+        <div class="grid" style="gap:4px">${mine.map((p) => `<div class="sub-row ${selSlot === p.slot ? 'sel' : ''} ${p.hurt ? 'hurt' : ''}" data-slot="${p.slot}"><span>${p.hurt ? '🩹 ' : ''}${formBadge(p.data, { bar: false })} <bdi class="num">${p.data.num}</bdi> ${escapeHtml(p.data.name)} <span class="muted">${p.data.pos}</span> <bdi class="num live-rt ${(this.liveRating(p) || 6) < 6.2 ? 'low' : (this.liveRating(p) || 6) >= 7.4 ? 'hi' : ''}" title="ציון במשחק עד עכשיו">${(this.liveRating(p) || 6).toFixed(1)}</bdi></span><div class="meter ${p.stamina < 45 ? 'low' : p.stamina < 70 ? 'mid' : ''}"><i style="width:${Math.round(p.stamina)}%"></i></div><bdi class="num sub-st">${Math.round(p.stamina)}%</bdi></div>`).join('')}</div>
         <div><b style="font-size:12.5px">ספסל</b></div>
-        <div class="grid" style="gap:4px">${this.bench.map((b, i) => `<button class="btn btn-ghost btn-sm" data-bench="${i}" ${selSlot == null || sim.subsUsed >= 5 || b._subbedOff ? 'disabled' : ''} style="justify-content:space-between"><span>${escapeHtml(b.name)}${b._subbedOff ? ' <span class="muted">(יצא)</span>' : ''}</span><bdi class="num">${b.pos} ${b.ovr}</bdi></button>`).join('') || '<span class="muted">אין מחליפים</span>'}</div>`;
+        <div class="grid" style="gap:4px">${this.bench.map((b, i) => `<button class="btn btn-ghost btn-sm" data-bench="${i}" ${selSlot == null || sim.subsUsed >= 5 || b._subbedOff ? 'disabled' : ''} style="justify-content:space-between"><span>${formBadge(b, { bar: false })} ${escapeHtml(b.name)}${b._subbedOff ? ' <span class="muted">(יצא)</span>' : ''}</span><bdi class="num">${b.pos} ${b.ovr}</bdi></button>`).join('') || '<span class="muted">אין מחליפים</span>'}</div>`;
       div.querySelector('[data-x]').onclick = () => { this.openTactics(); if (this.phase === 'halftime') { this.breakHold = false; this.phaseT = 0; if (this.statsEl) this.statsEl.style.display = ''; } };
       const h2 = div.querySelector('[data-h2]'); if (h2) h2.onclick = () => { this.breakGo = true; };
       div.querySelectorAll('[data-st]').forEach((b) => (b.onclick = () => { const s = STYLES[b.dataset.st]; Object.assign(sim.tactics, { style: b.dataset.st, pressure: s.pressure, line: s.line }); this.myClub.tactics = { ...sim.tactics }; render(); }));

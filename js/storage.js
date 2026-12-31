@@ -172,6 +172,8 @@ export function restoreBackup(id) {
 
 export function deleteCareer(id) {
   safeSetStorage(CK(), (safeGetStorage(CK(), []) || []).filter((c) => c.id !== id));
+  const bk = safeGetStorage(BK(), {}) || {};
+  if (bk[id]) { delete bk[id]; safeSetStorage(BK(), bk); }
 }
 
 // ---- תמונות ----

@@ -20,7 +20,7 @@ export const ACHIEVEMENTS = {
   hat_trick: { icon: '🎩', name: 'שלושער', text: 'הבקעת 3 שערים או יותר במשחק אחד' },
   clean_sheet: { icon: '🧤', name: 'רשת נקייה', text: 'ניצחת בלי לספוג שער' },
   ten_matches: { icon: '🔟', name: 'ותיק', text: 'שיחקת 10 משחקים' },
-  cup_winner: { icon: '🥇', name: 'זוכה הגביע', text: 'זכית בגביע ניתאי' },
+  cup_winner: { icon: '🥇', name: 'זוכה הגביע', text: 'זכית בגביע עובד' },
   daily_done: { icon: '📅', name: 'אתגר יומי', text: 'השלמת אתגר יומי' },
   underdog: { icon: '🦁', name: 'הפתעה', text: 'ניצחת קבוצה חזקה ממך' },
 };
@@ -33,7 +33,7 @@ const DAILY = [
   { id: 'israel', text: 'נצח עם קבוצה מליגת העל', test: (r) => r.my > r.op && r.league === 'israel', reward: 300 },
   { id: 'margin2', text: 'נצח בהפרש של 2 שערים לפחות', test: (r) => r.my - r.op >= 2, reward: 350 },
   { id: 'underdog', text: 'נצח קבוצה עם דירוג גבוה משלך', test: (r) => r.my > r.op && r.oppStrength > r.myStrength, reward: 400 },
-  { id: 'cup', text: 'עלה לחצי הגמר בגביע ניתאי', test: (r) => r.cupRound >= 2 && r.my >= r.op, reward: 400 },
+  { id: 'cup', text: 'עלה לחצי הגמר בגביע עובד', test: (r) => r.cupRound >= 2 && r.my >= r.op, reward: 400 },
 ];
 export function todayKey(d = new Date()) { return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`; }
 export function dailyChallenge(d = new Date()) {
@@ -73,6 +73,6 @@ export const NEWS = [
   { icon: '🏟️', title: 'אצטדיונים אמיתיים', text: 'לכל 110 הקבוצות יש עכשיו את האצטדיון והקיבולת האמיתיים שלהן.' },
   { icon: '📋', title: '12 מערכים ו-6 סגנונות', text: 'בוחרים מערך, לחץ וקו הגנה לפני המשחק ובאמצע המשחק.' },
   { icon: '🛡️', title: 'סמלים חדשים', text: 'סמל מקורי ומפורט לכל קבוצה, בצבעי המועדון.' },
-  { icon: '🥇', title: 'גביע ניתאי', text: 'טורניר נוקאאוט חדש של 8 קבוצות עם רבע גמר, חצי גמר וגמר.' },
+  { icon: '🥇', title: 'גביע עובד', text: 'טורניר נוקאאוט חדש של 8 קבוצות עם רבע גמר, חצי גמר וגמר.' },
   { icon: '🎯', title: 'מגרש אימונים', text: 'לומדים את המקשים ומשחקים משחק אימון בלי לחץ.' },
 ];

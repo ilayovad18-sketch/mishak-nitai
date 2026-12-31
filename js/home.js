@@ -70,7 +70,7 @@ const MODES = [
   { id: 'career', title: 'קריירה', sub: 'מאמן מועדון או כוכב על המגרש', tag: 'CAREER', cls: 'm-blue', big: true },
   { id: 'ultimate', title: 'הקבוצה שלי', sub: 'חבילות, שחקנים אמיתיים ותקציב', tag: 'MY TEAM', cls: 'm-gold' },
   { id: 'create', title: 'מועדון חדש', sub: 'סמל, תלבושות ואצטדיון, ומתחילים מהליגה הלאומית', tag: 'CREATE CLUB', cls: 'm-teal' },
-  { id: 'tournament', title: 'גביע ניתאי', sub: 'נוקאאוט של 8 קבוצות עד הגמר', tag: 'CUP', cls: 'm-purple' },
+  { id: 'tournament', title: 'גביע עובד', sub: 'נוקאאוט של 8 קבוצות עד הגמר', tag: 'CUP', cls: 'm-purple' },
   { id: 'training', title: 'מגרש אימונים', sub: 'לומדים את המקשים ומתאמנים', tag: 'TRAINING', cls: 'm-orange' },
   { id: 'clubs', title: 'משחק עם חבר', sub: 'שני שחקנים על אותו מכשיר', tag: '1 נגד 1', cls: 'm-teal' },
   { id: 'store', title: 'החנות', sub: 'מדים, סמלים, שירים, אצטדיונים, חגיגות ושחקני אגדה', tag: 'STORE', cls: 'm-gold' },

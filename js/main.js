@@ -1,7 +1,7 @@
 // נקודת הכניסה: מסך בית, סטודיו יצירה, טעינת קריירות, הגדרות והפעלת משחק.
 import * as Store from './store.js';
 import { escapeHtml, money, $, $$ } from './util.js';
-import { LEAGUES, LEAGUE_KEYS, CLUB_TEMPLATES, POS_HE, buildClub, pickBestXI, FORMATIONS, FORMATION_KEYS, STYLES } from './data.js';
+import { LEAGUES, LEAGUE_KEYS, QUICK_LEAGUE_KEYS, CAREER_TEMPLATES, CLUB_TEMPLATES, POS_HE, buildClub, pickBestXI, FORMATIONS, FORMATION_KEYS, STYLES } from './data.js';
 import * as C from './career.js';
 import { crestImg, kitSwatch, portraitSvg, SKIN, CREST_EMBLEMS } from './art.js';
 import * as ClubM from './club.js';
@@ -187,7 +187,7 @@ function showTraining() {
   };
 }
 
-// ===================== גביע ניתאי: נוקאאוט של 8 קבוצות =====================
+// ===================== גביע עובד: נוקאאוט של 8 קבוצות =====================
 const ROUND_HE = ['רבע הגמר', 'חצי הגמר', 'הגמר'];
 function showTournament() {
   const st = { lk: 'israel', club: null };
@@ -197,7 +197,7 @@ function showTournament() {
     const list = CLUB_TEMPLATES.filter((c) => c.league === st.lk).sort((x, y) => y.strength - x.strength);
     if (!st.club || !list.some((c) => c.name === st.club)) st.club = list[0].name;
     entry.innerHTML = `<div id="entry-bg"></div><div class="entry-shell" style="max-width:860px">
-      <div class="row" style="margin-bottom:14px"><button class="btn btn-ghost btn-sm" id="tr-back">→ חזרה</button><h2 style="font-size:24px;font-weight:900">🥇 גביע ניתאי</h2></div>
+      <div class="row" style="margin-bottom:14px"><button class="btn btn-ghost btn-sm" id="tr-back">→ חזרה</button><h2 style="font-size:24px;font-weight:900">🥇 גביע עובד</h2></div>
       <div class="card"><p class="muted" style="margin-top:0">8 קבוצות, רבע גמר, חצי גמר וגמר. המשחקים שלך חיים בתלת-ממד, והשאר מחושבים. בתיקו יש פנדלים.</p>
       <div class="row" style="gap:12px;flex-wrap:wrap"><label class="f" style="width:auto">ליגה<select id="tr-l">${LEAGUE_KEYS.map((k) => `<option value="${k}" ${st.lk === k ? 'selected' : ''}>${escapeHtml(LEAGUES[k].name)}</option>`).join('')}</select></label>
       <label class="f" style="width:auto">הקבוצה שלי<select id="tr-c">${list.map((c) => `<option value="${escapeHtml(c.name)}" ${st.club === c.name ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select></label>
@@ -210,7 +210,7 @@ function showTournament() {
   render();
 }
 function startTournament(myName) {
-  const pool = CLUB_TEMPLATES.filter((c) => c.name !== myName).sort((a, b) => b.strength - a.strength).slice(0, 30);
+  const pool = CAREER_TEMPLATES.filter((c) => c.name !== myName).sort((a, b) => b.strength - a.strength).slice(0, 30);
   const picks = [];
   while (picks.length < 7) { const c = pool[Math.floor(Math.random() * pool.length)]; if (!picks.includes(c)) picks.push(c); }
   const teams = [myName, ...picks.map((c) => c.name)].sort(() => Math.random() - 0.5);
@@ -240,9 +240,9 @@ function showBracket(T) {
   const myPair = pairs.find((p) => p.includes(T.my));
   const champion = T.champion;
   entry.innerHTML = `<div id="entry-bg"></div><div class="entry-shell" style="max-width:1000px">
-    <div class="row" style="margin-bottom:12px"><button class="btn btn-ghost btn-sm" id="br-back">→ לבית</button><h2 style="font-size:24px;font-weight:900">🥇 גביע ניתאי</h2></div>
+    <div class="row" style="margin-bottom:12px"><button class="btn btn-ghost btn-sm" id="br-back">→ לבית</button><h2 style="font-size:24px;font-weight:900">🥇 גביע עובד</h2></div>
     <div class="bracket">${[0, 1, 2].map(col).join('')}</div>
-    <div class="card" style="margin-top:14px;text-align:center">${champion ? `<h2>${champion === T.my ? '🏆 זכית בגביע ניתאי!' : `🏆 ${escapeHtml(champion)} זכתה בגביע`}</h2><button class="btn btn-primary" id="br-new">גביע חדש</button>`
+    <div class="card" style="margin-top:14px;text-align:center">${champion ? `<h2>${champion === T.my ? '🏆 זכית בגביע עובד!' : `🏆 ${escapeHtml(champion)} זכתה בגביע`}</h2><button class="btn btn-primary" id="br-new">גביע חדש</button>`
       : myPair ? `<b>${ROUND_HE[T.round]}:</b> ${escapeHtml(myPair[0])} נגד ${escapeHtml(myPair[1])}<div class="row" style="justify-content:center;margin-top:10px"><button class="btn btn-gold btn-lg" id="br-play">▶ שחק את ${ROUND_HE[T.round]}</button></div>`
       : `<b>הודחת מהגביע.</b><div class="row" style="justify-content:center;margin-top:10px"><button class="btn btn-ghost" id="br-sim">המשך לראות את התוצאות</button></div>`}</div></div>`;
   $('#br-back', entry).onclick = () => showEntry();
@@ -258,7 +258,7 @@ function showBracket(T) {
   const pb = $('#br-play', entry); if (pb) pb.onclick = () => {
     const opp = myPair[0] === T.my ? myPair[1] : myPair[0];
     const home = myPair[0] === T.my;
-    startQuick({ h: home ? T.my : opp, a: home ? opp : T.my, side: home ? 'home' : 'away', ceremony: T.round === 2 && settings.ceremony !== false, cup: { round: T.round, label: `גביע ניתאי • ${ROUND_HE[T.round]}` } }, (res) => {
+    startQuick({ h: home ? T.my : opp, a: home ? opp : T.my, side: home ? 'home' : 'away', ceremony: T.round === 2 && settings.ceremony !== false, cup: { round: T.round, label: `גביע עובד • ${ROUND_HE[T.round]}` } }, (res) => {
       const hs = home ? res.my : res.op, as = home ? res.op : res.my;
       let pens = null, winner;
       if (res.pens) { pens = res.pens; winner = (home ? res.pens[0] > res.pens[1] : res.pens[1] > res.pens[0]) ? (home ? T.my : opp) : (home ? opp : T.my); }
@@ -303,6 +303,21 @@ async function loadBackdrop() {
 }
 function stopBackdrop() { clearTimeout(backdropTimer); if (backdrop) backdrop.detach(); }
 
+// מחיקת קריירה מהמכשיר, מהגיבוי ומהענן
+async function removeCareerEverywhere(id) {
+  deleteCareer(id);
+  Cloud.cancelBackup(id);
+  try { await Cloud.deleteCloud(id); } catch (e) { /* הענן לא זמין: נמחק רק מהמכשיר */ }
+}
+async function askDeleteCareer(c) {
+  const what = c.mode === 'manager' ? 'קריירת המאמן' : 'קריירת השחקן';
+  const ok = await confirmBox('מחיקת קריירה', `${what} עם ${c.club || 'הקבוצה'} תימחק לצמיתות מהמכשיר ומהענן. אי אפשר לבטל את זה. להמשיך?`, { ok: 'מחק', danger: true });
+  if (!ok) return false;
+  await removeCareerEverywhere(c.id);
+  toast('הקריירה נמחקה. אפשר לפתוח קריירה חדשה', 'ok');
+  return true;
+}
+
 function showLoad() {
   const saves = loadCareers().sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
   const md = openModal(`<h2>📂 קריירות שמורות</h2><div class="save-list">${saves.map((s) => {
@@ -319,7 +334,12 @@ function showLoad() {
       if (rows === null) { cl.textContent = 'השמירה בענן לא זמינה כאן. הקריירות נשמרות בדפדפן של המכשיר הזה.'; return; }
       const local = new Set(loadCareers().map((x) => x.id));
       if (!rows.length) { cl.textContent = 'אין עדיין שמירות בענן לקוד הסנכרון הזה. אחרי המשחק הבא הקריירה תגובה אוטומטית.'; return; }
-      cl.innerHTML = rows.map((r) => `<div class="save-item"><div style="flex:1"><b>${escapeHtml(r.player_name || '')}</b> <span class="chip">${r.mode === 'ultimate' ? 'הקבוצה שלי' : r.mode === 'manager' ? 'מאמן' : 'שחקן'}</span><div class="muted" style="font-size:12.5px">${escapeHtml(r.club || '')} • עונה <bdi class="num">${Number(r.season) || 1}</bdi>${local.has(r.id) ? ' • גם במכשיר הזה' : ''}</div></div><button class="btn btn-blue btn-sm" data-pull="${escapeHtml(r.id)}">${local.has(r.id) ? 'טען מהענן' : 'הורד ושחק'}</button></div>`).join('');
+      cl.innerHTML = rows.map((r) => `<div class="save-item"><div style="flex:1"><b>${escapeHtml(r.player_name || '')}</b> <span class="chip">${r.mode === 'ultimate' ? 'הקבוצה שלי' : r.mode === 'manager' ? 'מאמן' : 'שחקן'}</span><div class="muted" style="font-size:12.5px">${escapeHtml(r.club || '')} • עונה <bdi class="num">${Number(r.season) || 1}</bdi>${local.has(r.id) ? ' • גם במכשיר הזה' : ''}</div></div><button class="btn btn-blue btn-sm" data-pull="${escapeHtml(r.id)}">${local.has(r.id) ? 'טען מהענן' : 'הורד ושחק'}</button><button class="btn btn-danger btn-sm" data-cdel="${escapeHtml(r.id)}" aria-label="מחק מהענן">🗑</button></div>`).join('');
+      $$('[data-cdel]', cl).forEach((b) => b.addEventListener('click', async () => {
+        const r = rows.find((x) => x.id === b.dataset.cdel) || {};
+        if (!(await askDeleteCareer({ id: b.dataset.cdel, mode: r.mode, club: r.club || r.club_name }))) return;
+        loadCloud();
+      }));
       $$('[data-pull]', cl).forEach((b) => b.addEventListener('click', async () => {
         b.disabled = true; b.textContent = 'מוריד...';
         try {
@@ -345,9 +365,9 @@ function showLoad() {
     if (restoreBackup(b.dataset.restore)) { toast('הגרסה הקודמת שוחזרה', 'ok'); md.close(); showLoad(); } else toast('השחזור נכשל', 'err');
   }));
   $$('[data-del]', md.m).forEach((b) => b.addEventListener('click', async () => {
-    const ok = await confirmBox('מחיקת שמירה', 'הקריירה תימחק לצמיתות. להמשיך?', { ok: 'מחק', danger: true });
-    if (!ok) return;
-    deleteCareer(b.dataset.del); md.close(); showEntry(); if (loadCareers().length) showLoad();
+    const c = loadCareers().find((x) => x.id === b.dataset.del) || { id: b.dataset.del };
+    if (!(await askDeleteCareer(c))) return;
+    md.close(); showEntry(); if (loadCareers().length) showLoad();
   }));
 }
 
@@ -531,7 +551,7 @@ function showQuickMatch(pre = {}) {
   const sideHtml = (key, lk, cur, label) => {
     const list = Pick.clubsOf(lk);
     const c = CLUB_TEMPLATES.find((x) => x.name === cur);
-    const sel = `<div class="pk-selects"><select data-ql="${key}" aria-label="ליגה">${LEAGUE_KEYS.map((k) => `<option value="${k}" ${k === lk ? 'selected' : ''}>${LEAGUES[k].name}</option>`).join('')}</select><select data-qc="${key}" aria-label="קבוצה">${list.map((x) => `<option value="${escapeHtml(x.name)}" ${x.name === cur ? 'selected' : ''}>${escapeHtml(x.name)} (${x.strength})</option>`).join('')}</select></div>`;
+    const sel = `<div class="pk-selects"><select data-ql="${key}" aria-label="ליגה">${QUICK_LEAGUE_KEYS.map((k) => `<option value="${k}" ${k === lk ? 'selected' : ''}>${LEAGUES[k].name}</option>`).join('')}</select><select data-qc="${key}" aria-label="קבוצה">${list.map((x) => `<option value="${escapeHtml(x.name)}" ${x.name === cur ? 'selected' : ''}>${escapeHtml(x.name)} (${x.strength})</option>`).join('')}</select></div>`;
     return Pick.pickCardHtml(key, lk, c, label, sel);
   };
   const render = () => {
@@ -561,7 +581,7 @@ function showQuickMatch(pre = {}) {
     $$('[data-qc]', sh).forEach((el) => el.addEventListener('change', () => { q[el.dataset.qc] = el.value; if (q.h === q.a) q[el.dataset.qc === 'h' ? 'a' : 'h'] = null; render(); }));
     $$('[data-side]', sh).forEach((b) => b.addEventListener('click', () => { q.side = b.dataset.side; render(); }));
     Pick.bindPick(sh, {
-      onLeague: (k, d) => { q[k + 'l'] = Pick.stepLeague(q[k + 'l'], d); q[k] = null; sfx('click'); render(); },
+      onLeague: (k, d) => { q[k + 'l'] = Pick.stepLeague(q[k + 'l'], d, QUICK_LEAGUE_KEYS); q[k] = null; sfx('click'); render(); },
       onClub: (k, d) => { q[k] = Pick.stepClub(q[k + 'l'], q[k], d, q[k === 'h' ? 'a' : 'h']); sfx('click'); render(); },
     });
     $('#qm-swap', sh).onclick = () => { q.side = q.side === 'home' ? 'away' : 'home'; sfx('click'); render(); };
@@ -646,7 +666,7 @@ function openCareer(career) {
   stopBackdrop();
   $('#entry').classList.add('hidden');
   $('#entry').innerHTML = '';
-  mountCareer(career, { openSettings, exit: showEntry, playMatch, remount: () => renderShell(), get matchLen() { return settings.matchLen; } });
+  mountCareer(career, { openSettings, exit: showEntry, deleteCareer: async (c) => { if (await askDeleteCareer(c)) showEntry(); }, playMatch, remount: () => renderShell(), get matchLen() { return settings.matchLen; } });
 }
 
 let matchRunning = false;
@@ -700,7 +720,7 @@ async function playMatch(fx) {
           out.notes.push(`בליגה הקבוצה שיחקה בלעדיך: ${league.my}-${league.op}`);
           out.rating = res.rating;
         } else {
-          out = C.recordUserResult(career, fx, res.my, res.op, { rating: res.rating, goals: res.userGoals, assists: res.userAssists, pens: res.pens, cards: res.cards, fitness: res.fitness });
+          out = C.recordUserResult(career, fx, res.my, res.op, { rating: res.rating, goals: res.userGoals, assists: res.userAssists, pens: res.pens, cards: res.cards, fitness: res.fitness, ratings: res.ratings });
         }
         save();
         Cloud.queueBackup(getCareer(), true);

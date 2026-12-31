@@ -31,7 +31,7 @@ export function showAuth(entry, { onDone, logoSvg = '' } = {}) {
   let tab = 'login';
   let online = null;
   let needCode = false, saved = { u: '', p: '' };
-  const teams = CLUB_TEMPLATES.slice().sort((a, b) => a.name.localeCompare(b.name, 'he'));
+  const teams = CLUB_TEMPLATES.filter((t) => !t.icons).slice().sort((a, b) => a.name.localeCompare(b.name, 'he'));
   const draw = (msg = '', kind = 'err') => {
     entry.innerHTML = `<div id="entry-bg"></div><div class="home-vignette"></div>
     <div class="auth-wrap" dir="rtl">
@@ -234,7 +234,7 @@ export async function showDashboard(entry, { back, logoSvg = '', onOpenLeaders, 
   };
   const editTab = () => {
     const av = prof.avatar || {};
-    const teams = CLUB_TEMPLATES.slice().sort((a, b) => a.name.localeCompare(b.name, 'he'));
+    const teams = CLUB_TEMPLATES.filter((t) => !t.icons).slice().sort((a, b) => a.name.localeCompare(b.name, 'he'));
     return `<div class="card"><div class="grid" style="gap:12px;max-width:520px">
       <label class="f">השם שיוצג<input id="ed-name" maxlength="24" dir="auto" value="${escapeHtml(prof.display_name)}"></label>
       <div class="row" style="gap:10px;flex-wrap:wrap">

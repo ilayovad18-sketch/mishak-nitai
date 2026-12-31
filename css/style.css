@@ -1324,3 +1324,74 @@ body.in-match .mute-fab { display: none; }
 
 /* בזמן משחק התפריטים שמאחור מוסתרים, כדי שמסך המשחק יופיע מיד */
 body.in-match #entry, body.in-match #app { visibility: hidden; }
+
+/* מד ביצועים: פרצוף ומד */
+.form-b { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; }
+.form-face { font-size: 15px; line-height: 1; filter: saturate(1.2); }
+.form-bar { width: 38px; height: 6px; border-radius: 4px; background: rgba(148, 163, 184, 0.25); overflow: hidden; }
+.form-bar i { display: block; height: 100%; border-radius: 4px; background: #94a3b8; }
+.f-top .form-bar i { background: #22c55e; } .f-good .form-bar i { background: #84cc16; } .f-mid .form-bar i { background: #facc15; } .f-bad .form-bar i { background: #ef4444; }
+.f-none .form-face { opacity: 0.45; }
+.fut .badge-form { position: absolute; top: -9px; left: 50%; transform: translateX(-50%); box-shadow: 0 2px 6px rgba(0,0,0,0.5); z-index: 3; background: rgba(2, 6, 23, 0.7); border-radius: 50%; width: 22px; height: 22px; display: grid; place-items: center; }
+.badge-form .form-face { font-size: 14px; }
+.sq-formbox { display: flex; align-items: center; gap: 8px; margin: 4px 0 6px; font-size: 12.5px; color: #cbd5e1; }
+.sq-formbox .form-bar { width: 60px; height: 7px; }
+.live-rt { font-size: 11px; font-weight: 800; padding: 1px 5px; border-radius: 6px; background: rgba(148, 163, 184, 0.2); }
+.live-rt.low { background: rgba(239, 68, 68, 0.3); color: #fecaca; } .live-rt.hi { background: rgba(34, 197, 94, 0.3); color: #bbf7d0; }
+
+/* ===== התאמה לטלפון ===== */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+html, body { max-width: 100%; overflow-x: hidden; }
+img, svg, canvas, video { max-width: 100%; }
+:root { --sal: env(safe-area-inset-left, 0px); --sar: env(safe-area-inset-right, 0px); }
+@media (pointer: coarse) {
+  /* שדות טקסט ב-16 פיקסלים, כדי שהאייפון לא יעשה זום כשנוגעים בהם */
+  input[type=text], input[type=number], input[type=email], input[type=password], input[type=search], select, textarea { font-size: 16px !important; }
+  .btn, .opt, .tab, .kit-btn, .tn-btn, .pk-arrow, .sq-sort { min-height: 44px; }
+  .btn-sm { min-height: 40px; padding-inline: 12px; }
+  .pk-selects select { min-height: 42px; }
+  .hud-btn { min-height: 40px; min-width: 40px; }
+}
+@media (max-width: 640px) {
+  .modal-wrap { padding: calc(8px + var(--sat)) calc(8px + var(--sar)) calc(8px + var(--sab)) calc(8px + var(--sal)); align-items: end; }
+  .modal-wrap > .modal { width: 100%; max-width: 100%; max-height: calc(100dvh - 16px - var(--sat) - var(--sab)); overflow-y: auto; -webkit-overflow-scrolling: touch; border-radius: 18px; }
+  .modal h2 { font-size: 20px; }
+  .modal .foot { position: sticky; bottom: -1px; background: inherit; padding-bottom: 4px; flex-wrap: wrap; }
+  .modal .foot .btn { flex: 1 1 auto; }
+  #app .topbar { padding-inline: calc(10px + var(--sal)) calc(10px + var(--sar)); gap: 6px; flex-wrap: wrap; }
+  #app .topbar h1 { font-size: 16px; }
+  #app .tabs { overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  #app .tabs::-webkit-scrollbar { display: none; }
+  #app main#view { padding-inline: calc(10px + var(--sal)) calc(10px + var(--sar)); padding-bottom: calc(18px + var(--sab)); }
+  .cols-2, .cols-3 { grid-template-columns: 1fr !important; }
+  .scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .tbl { font-size: 13px; }
+  .save-item { flex-wrap: wrap; gap: 8px; }
+  .save-item > div[style*="flex:1"] { flex-basis: 100% !important; }
+  .row { flex-wrap: wrap; }
+  .sq-tbl td, .sq-tbl th { padding: 6px 4px; }
+  .tv-card { max-width: calc(100vw - 16px); }
+  .tactics-panel, .tac-panel { max-height: calc(100dvh - 20px - var(--sat) - var(--sab)); overflow-y: auto; }
+}
+/* בזמן משחק בטלפון: ג׳ויסטיק וכפתורים בפינות, מעל פס הבית ורחוק מהחריץ */
+.mode-mobile .tbtns { right: calc(18px + var(--sar)); }
+.mode-mobile .touch-ui.right .tbtns { right: auto; left: calc(18px + var(--sal)); }
+.mode-mobile .joy-zone .joy { left: calc(30px + var(--sal)); }
+.mode-mobile .touch-ui.right .joy-zone .joy { left: auto; right: calc(30px + var(--sar)); }
+@media (orientation: portrait) and (max-width: 520px) {
+  /* לאורך: ג׳ויסטיק וכפתורים קטנים יותר, כדי שלא ייגעו זה בזה ולא יסתירו את המגרש */
+  .mode-mobile .touch-ui { height: 40%; }
+  .mode-mobile .joy-zone .joy { width: calc(118px * var(--k)); height: calc(118px * var(--k)); left: calc(14px + var(--sal)); bottom: calc(16px + var(--sab)); }
+  .mode-mobile .joy .knob { width: 50px; height: 50px; margin: -25px 0 0 -25px; }
+  .mode-mobile .tbtn { --s: 52px; font-size: 11.5px; }
+  .mode-mobile .tbtns { gap: 7px; right: calc(10px + var(--sar)); bottom: calc(14px + var(--sab)); }
+}
+@media (orientation: landscape) and (max-height: 430px) {
+  .mode-mobile .tbtn { --s: 56px; }
+  .mode-mobile .joy-zone .joy { width: calc(130px * var(--k)); height: calc(130px * var(--k)); bottom: calc(14px + var(--sab)); }
+}
+.rotate-hint { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 30; width: min(88vw, 340px); display: grid; gap: 8px; justify-items: center; text-align: center; padding: 18px 16px; border-radius: 18px; background: rgba(5, 10, 20, 0.92); border: 1px solid rgba(250, 204, 21, 0.5); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6); }
+.rotate-hint .rh-ico { font-size: 38px; animation: rhSpin 1.6s ease-in-out infinite; }
+.rotate-hint b { font-size: 18px; } .rotate-hint span { font-size: 13.5px; color: #cbd5e1; }
+@keyframes rhSpin { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
+@media (prefers-reduced-motion: reduce) { .rotate-hint .rh-ico { animation: none; } }

@@ -211,6 +211,9 @@ export async function deleteCloud(id) {
   return true;
 }
 
+// ביטול גיבוי שמחכה, כשהקריירה נמחקת
+export function cancelBackup(id) { if (pending && pending.id === id) { pending = null; if (timer) { clearTimeout(timer); timer = null; } } }
+
 // גיבוי אוטומטי: לכל היותר פעם בדקה וחצי, ומיד בסוף משחק
 let pending = null, timer = null, lastPush = 0;
 export function queueBackup(career, now = false) {

@@ -209,7 +209,7 @@ export const DIVISIONS = {
 };
 export const DIV_ORDER = ['bronze', 'silver', 'gold', 'platinum', 'diamond', 'elite', 'champion'];
 export function nextDivision(div) { const i = DIV_ORDER.indexOf(div); return i >= 0 && i < DIV_ORDER.length - 1 ? DIV_ORDER[i + 1] : null; }
-export const MODE_HE = { quick: 'משחק מהיר', career: 'קריירה', cup: 'גביע ניתאי', training: 'אימון', ultimate: 'הקבוצה שלי' };
+export const MODE_HE = { quick: 'משחק מהיר', career: 'קריירה', cup: 'גביע עובד', training: 'אימון', ultimate: 'הקבוצה שלי' };
 export const COUNTRIES = [
   ['ISR', 'ישראל'], ['USA', 'ארצות הברית'], ['GBR', 'בריטניה'], ['ESP', 'ספרד'], ['ITA', 'איטליה'], ['DEU', 'גרמניה'], ['FRA', 'צרפת'],
   ['NLD', 'הולנד'], ['POR', 'פורטוגל'], ['BRA', 'ברזיל'], ['ARG', 'ארגנטינה'], ['CAN', 'קנדה'], ['AUS', 'אוסטרליה'], ['OTH', 'אחר'],

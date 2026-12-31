@@ -23,6 +23,55 @@ const smooth = (x) => x * x * (3 - 2 * x);
 
 // מרקם חולצה עוטף: מספר קטן מקדימה, שם ומספר גדול מאחור, פסי צד ותפרים
 const texCache = {};
+// מרקמים עדינים שנותנים לבד, לעור ולשיער מראה אמיתי יותר
+const detailCache = {};
+function detailTex(kind) {
+  if (detailCache[kind]) return detailCache[kind];
+  const N = kind === 'hair' ? 256 : 128;
+  const c = document.createElement('canvas'); c.width = N; c.height = N;
+  const g = c.getContext('2d');
+  let seed = kind.length * 977;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  if (kind === 'knit') {
+    g.fillStyle = '#808080'; g.fillRect(0, 0, N, N);
+    for (let y = 0; y < N; y += 4) for (let x = 0; x < N; x += 4) {
+      const v = 110 + ((x / 4 + y / 4) % 2) * 40 + rnd() * 20;
+      g.fillStyle = `rgb(${v},${v},${v})`; g.beginPath(); g.ellipse(x + 2, y + 2, 1.6, 1.1, 0.6, 0, Math.PI * 2); g.fill();
+    }
+  } else if (kind === 'skin') {
+    g.fillStyle = '#808080'; g.fillRect(0, 0, N, N);
+    for (let i = 0; i < 1400; i++) { const v = Math.round(90 + rnd() * 80); g.fillStyle = `rgb(${v},${v},${v})`; g.fillRect(rnd() * N, rnd() * N, 1 + rnd(), 1 + rnd()); }
+  } else if (kind === 'hair') {
+    g.fillStyle = '#9a9a9a'; g.fillRect(0, 0, N, N);
+    for (let i = 0; i < 900; i++) {
+      const x = rnd() * N, len = 10 + rnd() * 30, v = 60 + rnd() * 160;
+      g.strokeStyle = `rgba(${v},${v},${v},0.55)`; g.lineWidth = 0.6 + rnd() * 0.8;
+      g.beginPath(); const y = rnd() * N; g.moveTo(x, y); g.quadraticCurveTo(x + (rnd() - 0.5) * 6, y + len / 2, x + (rnd() - 0.5) * 4, y + len); g.stroke();
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(kind === 'knit' ? 6 : kind === 'skin' ? 3 : 2, kind === 'knit' ? 6 : kind === 'skin' ? 3 : 2);
+  detailCache[kind] = t;
+  return t;
+}
+const richCache = {};
+// חומר עור: ברק רך כמו עור אמיתי, לא פלסטיק
+function skinMat(hex, low) {
+  if (low) return mat(hex, { roughness: 0.6 });
+  const k = 'skin' + hex;
+  return richCache[k] || (richCache[k] = new THREE.MeshPhysicalMaterial({ color: hex, roughness: 0.52, metalness: 0, sheen: 0.35, sheenColor: new THREE.Color('#ff9b80'), sheenRoughness: 0.55, bumpMap: detailTex('skin'), bumpScale: 0.12, envMapIntensity: 0.45 }));
+}
+function fabricMat(hex, rough, low) {
+  if (low) return mat(hex, { roughness: rough });
+  const k = 'fab' + hex + rough;
+  return richCache[k] || (richCache[k] = new THREE.MeshStandardMaterial({ color: hex, roughness: rough, bumpMap: detailTex('knit'), bumpScale: 0.35, envMapIntensity: 0.45 }));
+}
+function hairMat(hex, low) {
+  if (low) return mat(hex, { roughness: 0.92 });
+  const k = 'hair' + hex;
+  return richCache[k] || (richCache[k] = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.82, map: detailTex('hair'), bumpMap: detailTex('hair'), bumpScale: 0.6, envMapIntensity: 0.35 }));
+}
 function shirtTexture(color, trim, num, name, lowDetail) {
   const key = [color, trim, num, name, lowDetail].join('|');
   if (texCache[key]) return texCache[key];
@@ -39,6 +88,20 @@ function shirtTexture(color, trim, num, name, lowDetail) {
   for (let i = 0; i < 6; i++) g.fillRect(0, (H * (i + 1)) / 7, W, 1);
   g.globalAlpha = 1;
   g.fillStyle = shade(color, 0.7); g.fillRect(0, H - H * 0.05, W, H * 0.05);
+  // צל בצדדים וקמטים עדינים בבד
+  for (const u of [0.25, 0.75]) {
+    const sg = g.createLinearGradient((u - 0.14) * W, 0, (u + 0.14) * W, 0);
+    sg.addColorStop(0, 'rgba(0,0,0,0)'); sg.addColorStop(0.5, 'rgba(0,0,0,0.16)'); sg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = sg; g.fillRect((u - 0.14) * W, 0, 0.28 * W, H);
+  }
+  if (!lowDetail) {
+    g.lineCap = 'round';
+    for (let i = 0; i < 14; i++) {
+      const x0 = ((i * 0.071 + 0.03) % 1) * W, y0 = H * (0.62 + (i % 4) * 0.08);
+      g.strokeStyle = i % 2 ? 'rgba(0,0,0,0.09)' : 'rgba(255,255,255,0.07)'; g.lineWidth = H * 0.018;
+      g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo(x0 + W * 0.03, y0 - H * 0.05, x0 + W * 0.07, y0 - H * 0.02); g.stroke();
+    }
+  }
   const ink = lightness(color) > 150 ? '#0f172a' : '#ffffff';
   const stroke = lightness(color) > 150 ? 'rgba(255,255,255,.5)' : 'rgba(0,0,0,.35)';
   g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -79,19 +142,19 @@ export class PlayerModel {
     const broad = pos === 'CB' || pos === 'CDM' || pos === 'GK' ? 1.08 : pos === 'LW' || pos === 'RW' ? 0.94 : 1;
     this.scaleY = tall;
     this.body.scale.set(broad, tall, broad);
-    const seg = lowDetail ? 8 : 14;
+    const seg = lowDetail ? 8 : 16;
     const skinHex = SKIN[skin] || skin || SKIN.tan;
-    const skinM = mat(skinHex, { roughness: 0.62 });
+    const skinM = skinMat(skinHex, lowDetail);
     const trimC = trim || (lightness(shirt) > 150 ? shade(shirt, 0.45) : '#f8fafc');
-    const shortsM = mat(shorts, { roughness: 0.7 });
-    const socksM = mat(socks || shirt, { roughness: 0.85 });
+    const shortsM = fabricMat(shorts, 0.72, lowDetail);
+    const socksM = fabricMat(socks || shirt, 0.88, lowDetail);
     const trimM = mat(trimC, { roughness: 0.7 });
     const bootM = mat(boots, { roughness: 0.32, metalness: 0.15 });
     const soleM = mat('#e5e7eb', { roughness: 0.6 });
-    const shirtM = mat(shirt, { roughness: 0.74 });
+    const shirtM = fabricMat(shirt, 0.8, lowDetail);
     const lastName = String(name || '').split(' ').filter(Boolean).pop() || '';
     const label = /[a-z]/i.test(lastName) ? lastName.toUpperCase() : lastName;
-    const torsoM = new THREE.MeshStandardMaterial({ map: shirtTexture(shirt, trimC, number, label, lowDetail), roughness: 0.74, envMapIntensity: 0.5 });
+    const torsoM = new THREE.MeshStandardMaterial({ map: shirtTexture(shirt, trimC, number, label, lowDetail), roughness: 0.8, envMapIntensity: 0.45, ...(lowDetail ? {} : { bumpMap: detailTex('knit'), bumpScale: 0.35 }) });
     const cast = !lowDetail;
     const add = (parent, mesh, x = 0, y = 0, z = 0, shadow = cast) => { mesh.position.set(x, y, z); mesh.castShadow = shadow; parent.add(mesh); return mesh; };
 
@@ -101,7 +164,7 @@ export class PlayerModel {
     this.body.add(this.pelvis);
     const shortsMesh = add(this.pelvis, new THREE.Mesh(lathe('shortsL', [[0.236, -0.12], [0.25, -0.04], [0.246, 0.04], [0.225, 0.12]], seg), shortsM), 0, -0.02, 0);
     shortsMesh.scale.set(1, 1, 0.68);
-    const waist = add(this.pelvis, new THREE.Mesh(geo('waist' + seg, () => new THREE.TorusGeometry(0.228, 0.018, 6, seg * 2)), trimM), 0, 0.1, 0, false);
+    const waist = add(this.pelvis, new THREE.Mesh(geo('waist2' + seg, () => new THREE.TorusGeometry(0.226, 0.01, 5, seg * 2)), trimM), 0, 0.1, 0, false);
     waist.rotation.x = Math.PI / 2; waist.scale.set(1, 0.68, 1);
 
     // פלג גוף עליון (צורת V)
@@ -111,18 +174,18 @@ export class PlayerModel {
     const chest = add(this.torso, new THREE.Mesh(lathe('torsoL', [[0.2, 0.0], [0.215, 0.12], [0.245, 0.3], [0.275, 0.46], [0.282, 0.56], [0.25, 0.64], [0.17, 0.7], [0.09, 0.735]], lowDetail ? 10 : 20), torsoM), 0, 0, 0);
     chest.scale.set(1, 1, 0.66);
     this.chest = chest;
-    const collar = add(this.torso, new THREE.Mesh(geo('collar', () => new THREE.TorusGeometry(0.082, 0.02, 6, 14)), trimM), 0, 0.725, 0.005, false);
+    const collar = add(this.torso, new THREE.Mesh(geo('collar2', () => new THREE.TorusGeometry(0.086, 0.012, 6, 18)), trimM), 0, 0.725, 0.005, false);
     collar.rotation.x = Math.PI / 2 + 0.15;
 
     // ראש
     this.head = new THREE.Group();
-    this.head.position.y = 0.74;
+    this.head.position.y = 0.725;
     this.torso.add(this.head);
-    add(this.head, new THREE.Mesh(geo('neck', () => new THREE.CylinderGeometry(0.066, 0.078, 0.16, 10)), skinM), 0, 0.04, 0, false);
+    add(this.head, new THREE.Mesh(geo('neck2', () => new THREE.CylinderGeometry(0.074, 0.088, 0.14, 12)), skinM), 0, 0.045, -0.01, false);
     const skull = add(this.head, new THREE.Mesh(geo('skull' + seg, () => new THREE.SphereGeometry(0.155, lowDetail ? 10 : 18, lowDetail ? 8 : 14)), skinM), 0, 0.245, -0.005);
     skull.scale.set(0.94, 1.12, 1.02);
     const jaw = add(this.head, new THREE.Mesh(geo('jaw' + seg, () => new THREE.SphereGeometry(0.115, lowDetail ? 8 : 14, 10)), skinM), 0, 0.18, 0.03, false);
-    jaw.scale.set(0.95, 0.82, 1.0);
+    jaw.scale.set(1.0, 0.9, 1.02);
     this.eyes = null; this.mouth = null;
     if (lowDetail) {
       const irisM = mat('#111827', { roughness: 0.3 });
@@ -140,15 +203,20 @@ export class PlayerModel {
       const browM = mat(hairColor, { roughness: 0.9 });
       this.eyes = [];
       for (const sx of [-1, 1]) {
-        const eg = new THREE.Group(); eg.position.set(sx * 0.052, 0.252, 0.128); this.head.add(eg);
-        const w = new THREE.Mesh(geo('eyeW', () => new THREE.SphereGeometry(0.024, 10, 8)), whiteM); w.scale.set(1.25, 0.8, 0.6); eg.add(w);
-        const ir = new THREE.Mesh(geo('iris', () => new THREE.SphereGeometry(0.013, 8, 6)), irisM); ir.position.z = 0.012; eg.add(ir);
+        const eg = new THREE.Group(); eg.position.set(sx * 0.051, 0.252, 0.129); this.head.add(eg);
+        const w = new THREE.Mesh(geo('eyeW', () => new THREE.SphereGeometry(0.024, 10, 8)), whiteM); w.scale.set(1.15, 0.72, 0.6); eg.add(w);
+        const ir = new THREE.Mesh(geo('iris', () => new THREE.SphereGeometry(0.011, 8, 6)), irisM); ir.position.z = 0.01; eg.add(ir);
+
         this.eyes.push(eg);
         const brow = add(this.head, new THREE.Mesh(geo('brow', () => new THREE.BoxGeometry(0.06, 0.012, 0.02)), browM), sx * 0.054, 0.285, 0.136, false);
         brow.rotation.z = -sx * 0.12;
       }
-      const nose = add(this.head, new THREE.Mesh(geo('nose', () => new THREE.ConeGeometry(0.022, 0.07, 6)), skinM), 0, 0.215, 0.148, false);
-      nose.rotation.x = Math.PI / 2 + 0.35;
+      const nose = add(this.head, new THREE.Mesh(geo('noseR', () => new THREE.CapsuleGeometry(0.016, 0.045, 4, 8)), skinM), 0, 0.226, 0.14, false);
+      nose.rotation.x = 0.32; nose.scale.set(1.05, 1, 0.9);
+      const tip = add(this.head, new THREE.Mesh(geo('noseT2', () => new THREE.SphereGeometry(0.016, 10, 8)), skinM), 0, 0.203, 0.153, false);
+      tip.scale.set(1.25, 0.85, 0.8);
+      // לחיים וסנטר, כדי שהפנים לא ייראו כמו כדור
+      const chin = add(this.head, new THREE.Mesh(geo('chin', () => new THREE.SphereGeometry(0.04, 10, 8)), skinM), 0, 0.13, 0.08, false); chin.scale.set(1.2, 0.75, 0.7);
       this.mouth = add(this.head, new THREE.Mesh(geo('mouth', () => new THREE.SphereGeometry(0.03, 10, 6)), mat('#7f1d1d', { roughness: 0.5 })), 0, 0.158, 0.128, false);
       this.mouth.scale.set(1.25, 0.25, 0.4);
       if (beard) {
@@ -157,7 +225,7 @@ export class PlayerModel {
         b.scale.set(0.99, 0.9, 1.06);
       }
     }
-    const hairM = mat(hairColor, { roughness: 0.92 });
+    const hairM = hairMat(hairColor, lowDetail);
     const cap = () => geo('hairCap' + seg, () => new THREE.SphereGeometry(0.162, lowDetail ? 10 : 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.5));
     const addCap = (sy = 1.12, y = 0.262, m = hairM) => { const h = add(this.head, new THREE.Mesh(cap(), m), 0, y, -0.012, false); h.scale.set(0.98, sy, 1.06); h.rotation.x = -0.18; return h; };
     if (hair === 'short') addCap();
@@ -191,13 +259,13 @@ export class PlayerModel {
       const sh = new THREE.Group();
       sh.position.set(side * 0.305, 0.6, 0);
       this.torso.add(sh);
-      add(sh, new THREE.Mesh(geo('delt' + seg, () => new THREE.SphereGeometry(0.078, seg, 8)), shirtM), 0, -0.01, 0);
-      add(sh, new THREE.Mesh(geo('sleeve' + seg, () => new THREE.CapsuleGeometry(0.078, 0.12, 4, seg)), shirtM), 0, -0.11, 0);
-      if (!lowDetail) { const cuff = add(sh, new THREE.Mesh(geo('cuff', () => new THREE.TorusGeometry(0.074, 0.012, 5, 14)), trimM), 0, -0.2, 0, false); cuff.rotation.x = Math.PI / 2; }
+      add(sh, new THREE.Mesh(geo('delt2' + seg, () => new THREE.SphereGeometry(0.07, seg, 8)), shirtM), 0, -0.01, 0);
+      add(sh, new THREE.Mesh(geo('sleeve2' + seg, () => new THREE.CapsuleGeometry(0.068, 0.12, 4, seg)), shirtM), 0, -0.11, 0);
+      if (!lowDetail) { const cuff = add(sh, new THREE.Mesh(geo('cuff2', () => new THREE.TorusGeometry(0.066, 0.008, 5, 14)), trimM), 0, -0.2, 0, false); cuff.rotation.x = Math.PI / 2; }
       add(sh, new THREE.Mesh(geo('upperArm' + seg, () => new THREE.CapsuleGeometry(0.06, 0.1, 4, seg)), skinM), 0, -0.25, 0);
       const elbow = new THREE.Group();
       elbow.position.y = -0.32; sh.add(elbow);
-      add(elbow, new THREE.Mesh(geo('fore' + seg, () => new THREE.CapsuleGeometry(0.052, 0.2, 4, seg)), skinM), 0, -0.13, 0);
+      add(elbow, new THREE.Mesh(lathe('foreL', [[0.0, -0.27], [0.036, -0.265], [0.04, -0.22], [0.05, -0.12], [0.058, -0.05], [0.054, 0.0], [0.0, 0.02]], seg), skinM), 0, 0, 0);
       const handM = gloves ? mat(gloves, { roughness: 0.5 }) : skinM;
       const hand = add(elbow, new THREE.Mesh(geo(gloves ? 'glove' : 'hand', () => (gloves ? new THREE.SphereGeometry(0.075, 10, 8) : new THREE.SphereGeometry(0.056, 10, 8))), handM), 0, -0.28, 0.005);
       hand.scale.set(0.85, 1.15, 0.6);
@@ -211,11 +279,11 @@ export class PlayerModel {
       hip.position.set(side * 0.118, -0.08, 0);
       this.pelvis.add(hip);
       add(hip, new THREE.Mesh(geo('shortLeg' + seg, () => new THREE.CylinderGeometry(0.112, 0.122, 0.25, seg)), shortsM), 0, -0.1, 0);
-      add(hip, new THREE.Mesh(geo('thigh' + seg, () => new THREE.CapsuleGeometry(0.088, 0.28, 4, seg)), skinM), 0, -0.25, 0.005);
+      const th = add(hip, new THREE.Mesh(lathe('thighL', [[0.0, -0.49], [0.052, -0.485], [0.07, -0.45], [0.082, -0.38], [0.098, -0.26], [0.104, -0.15], [0.1, -0.06], [0.094, -0.02], [0.0, -0.01]], seg), skinM), 0, 0, 0.005); th.scale.set(1, 1, 1.08);
       const knee = new THREE.Group();
       knee.position.y = -0.45; hip.add(knee);
       if (!lowDetail) add(knee, new THREE.Mesh(geo('kneecap', () => new THREE.SphereGeometry(0.072, seg, 8)), skinM), 0, 0, 0.012, false);
-      const calf = add(knee, new THREE.Mesh(geo('calf' + seg, () => new THREE.CapsuleGeometry(0.074, 0.26, 4, seg)), socksM), 0, -0.2, -0.008);
+      const calf = add(knee, new THREE.Mesh(lathe('calfL', [[0.0, -0.42], [0.046, -0.415], [0.05, -0.36], [0.062, -0.28], [0.082, -0.16], [0.084, -0.1], [0.074, -0.03], [0.066, 0.01], [0.0, 0.02]], seg), socksM), 0, 0, -0.008);
       calf.scale.set(1, 1, 1.08);
       const band = add(knee, new THREE.Mesh(geo('sockBand' + seg, () => new THREE.CylinderGeometry(0.079, 0.079, 0.05, seg)), trimM), 0, -0.07, -0.006, false);
       band.scale.set(1, 1, 1.08);

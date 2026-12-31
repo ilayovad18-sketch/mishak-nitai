@@ -53,9 +53,9 @@ export function pickCardHtml(key, lk, club, label, extra = '') {
 }
 
 // מחזיר את הליגה או הקבוצה הבאה בסבב
-export function stepLeague(lk, d) {
-  const i = LEAGUE_KEYS.indexOf(lk);
-  return LEAGUE_KEYS[(i + d + LEAGUE_KEYS.length) % LEAGUE_KEYS.length];
+export function stepLeague(lk, d, keys = LEAGUE_KEYS) {
+  const i = keys.indexOf(lk);
+  return keys[(i + d + keys.length) % keys.length];
 }
 export function stepClub(lk, name, d, avoid) {
   const list = clubsOf(lk).filter((c) => c.name !== avoid);

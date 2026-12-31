@@ -1,4 +1,5 @@
 // מנוע הקריירה: יצירה, לוח שנה, משחקים, טבלאות, עצי נוקאאוט, כלכלה וחוקי התקדמות.
+import { updateForm } from './form.js';
 import { LEAGUES, LEAGUE_KEYS, buildWorld, makeFreeAgents, makeScoutPool, teamStrength, lineupPlayers, makePlayer, playerValue, playerSalary, rankClubs, COMPS, pickBestXI, formationOf } from './data.js';
 import { mulberry32, rint, clamp, pick, shuffle, colorDist, uid, money } from './util.js';
 import { ensureMgmt, lvl, gateIncome, afterMatchInjuries, applyPromotion, migrateWorld, installCustomClub, BUDGET_PRESETS, setupCost, clearInjuredFromLineup } from './club.js';
@@ -556,6 +557,7 @@ export function recordUserResult(career, fx, myGoals, oppGoals, extra = {}) {
   career.matchHistory.unshift({ comp: fx.compLabel, home: h, away: a, score: `${hs}-${as}`, pens: pens ? `${pens[0]}-${pens[1]}` : null, day: fx.day, res });
   career.matchHistory = career.matchHistory.slice(0, 40);
   const out = { res, reward: 0, formDelta: 0, rating: extra.rating || null, notes: [] };
+  try { updateForm(career.clubs[career.club], { ratings: extra.ratings || null, my: myGoals, op: oppGoals, userId: career.mode === 'player' ? career.userPlayerId : null, userRating: extra.rating ?? null }); } catch (e) { /* ignore */ }
   if (career.mode === 'manager') {
     const cup = fx.comp !== 'league';
     out.reward = won ? (cup ? 8 : 4) : drew ? 2 : 1;

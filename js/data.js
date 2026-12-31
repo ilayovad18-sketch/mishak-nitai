@@ -9,6 +9,7 @@ import LIGUE1 from './leagues/ligue1.js';
 import BUNDESLIGA from './leagues/bundesliga.js';
 import ISRAEL from './leagues/israel.js';
 import LEUMIT from './leagues/leumit.js';
+import ICONS from './leagues/icons.js';
 import { STADIUMS } from './leagues/stadiums.js';
 
 export const LEAGUES = {
@@ -23,6 +24,9 @@ export const LEAGUES = {
 // עלייה וירידה: שתי הראשונות בליגה השנייה מחליפות את שתי האחרונות בליגה שמעליה
 export const PROMOTION = [{ upper: 'israel', lower: 'leumit', n: 2 }];
 export const LEAGUE_KEYS = Object.keys(LEAGUES);
+// קבוצות האייקונים: רק במשחק מהיר, לא בקריירה ולא בגביע
+LEAGUES.icons = { key: 'icons', name: 'אייקונים', short: 'אייקונים', nation: 'ICN', level: 1.05, flag: ['#d4af37', '#111111'], icons: true };
+export const QUICK_LEAGUE_KEYS = [...LEAGUE_KEYS, 'icons'];
 export const DATA_NOTE = 'סגלים אמיתיים לעונת 2026-27 לפי ויקיפדיה (נבדק 30.12.2026). הדירוגים, הגילים, המחירים והסמלים הם של המשחק ולא רשמיים.';
 
 export const COMPS = {
@@ -128,6 +132,7 @@ const LEAGUE_NATION_MIX = {
   bundesliga: ['GER', 'GER', 'GER', 'GER', 'FRA', 'NED', 'JPN', 'BEL', 'NGA', 'ENG'],
   ligue1: ['FRA', 'FRA', 'FRA', 'FRA', 'SEN', 'CIV', 'ALG', 'MAR', 'BRA', 'POR'],
   leumit: ['ISR', 'ISR', 'ISR', 'ISR', 'ISR', 'ISR', 'ISR', 'NGA', 'SEN', 'BRA', 'POR'],
+  icons: ['BRA', 'ITA', 'GER', 'FRA', 'ESP', 'NED', 'ARG', 'ISR'],
 };
 
 export const POSITIONS = ['GK', 'LB', 'CB', 'RB', 'CDM', 'CM', 'CAM', 'LW', 'RW', 'ST'];
@@ -290,6 +295,17 @@ for (const c of LEUMIT) {
   });
 }
 
+for (const c of ICONS) {
+  const squad = parseSquad(c.p);
+  CLUB_TEMPLATES.push({
+    name: c.he, en: c.n, code: c.code, league: 'icons', coach: c.coach, icons: true,
+    homeColor: c.c[0], homeShorts: c.c[1], awayColor: c.c[2], awayShorts: c.c[3],
+    budgetM: c.b, strength: squadStrength(squad), squad, stadium: c.st[0], capacity: c.st[1],
+  });
+}
+// קבוצות של הקריירה בלבד (בלי האייקונים)
+export const CAREER_TEMPLATES = CLUB_TEMPLATES.filter((t) => !t.icons);
+
 export function venueOf(club) {
   if (!club) return { stadium: '', capacity: 30000 };
   if (club.stadium) return { stadium: club.stadium, capacity: club.capacity || 30000 };
@@ -341,7 +357,7 @@ export function buildClub(t, seed) {
 
 export function buildWorld(seed) {
   const clubs = {};
-  for (const t of CLUB_TEMPLATES) clubs[t.name] = buildClub(t, seed);
+  for (const t of CLUB_TEMPLATES) if (!t.icons) clubs[t.name] = buildClub(t, seed);
   return clubs;
 }
 

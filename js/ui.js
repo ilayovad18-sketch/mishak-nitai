@@ -1,4 +1,5 @@
 // מעטפת הקריירה וכל הלשוניות.
+import { formBadge, formOf } from './form.js';
 import * as Store from './store.js';
 import * as Pro from './player-pro.js';
 import { escapeHtml, money, clamp, $, $$ } from './util.js';
@@ -69,6 +70,7 @@ export function renderShell() {
       <span class="sp"></span>
       <div class="tb-stats" id="tb-stats"></div>
       <button class="btn btn-ghost btn-sm" id="btn-settings" aria-label="הגדרות">⚙️ הגדרות</button>
+      <button class="btn btn-ghost btn-sm" id="btn-del-career" aria-label="מחיקת הקריירה" title="מחיקת הקריירה">🗑</button>
       <button class="btn btn-ghost btn-sm" id="btn-exit">🏠 תפריט</button>
     </header>
     <nav class="tabs" role="tablist">${tabs().map(([id, ic, label]) => `<button class="tab ${career.activeTab === id ? 'on' : ''}" data-tab="${id}" role="tab"><span>${ic}</span>${label}</button>`).join('')}</nav>
@@ -76,6 +78,7 @@ export function renderShell() {
   $$('.tab', app).forEach((b) => b.addEventListener('click', () => { sfx('click'); career.activeTab = b.dataset.tab; lineupSel = null; renderShell(); save(); }));
   $('#btn-settings').addEventListener('click', () => hooks.openSettings && hooks.openSettings());
   $('#btn-exit').addEventListener('click', () => { save(); hooks.exit && hooks.exit(); });
+  $('#btn-del-career').addEventListener('click', () => hooks.deleteCareer && hooks.deleteCareer(career));
   renderStats();
   renderView();
   maybeDecision();
@@ -351,6 +354,7 @@ function playerPanelHtml(club) {
   const labels = p.pos === 'GK' ? ['צלי', 'תפי', 'בעי', 'רפל', 'מהי', 'מיק'] : ['מהי', 'בעי', 'מסי', 'כדר', 'הגנ', 'פיז'];
   return `<aside class="sq-side sq-player"><div class="sq-pface">${portraitHtml(p, club.homeColor)}</div><b class="sq-name">${escapeHtml(p.name)}</b><span class="muted">${escapeHtml(POS_HE[p.pos] || p.pos)} • גיל <bdi class="num">${p.age}</bdi></span>
     <div class="sq-kv big"><span>דירוג</span><b class="num">${p.ovr}</b></div>
+    <div class="sq-formbox">${formBadge(p)}<span>${escapeHtml(formOf(p).label)}${formOf(p).avg != null ? ` • <bdi class="num">${formOf(p).avg.toFixed(1)}</bdi>` : ''}</span></div>
     ${p.stats.map((x, i) => `<div class="sq-kv"><span>${labels[i]}</span><b class="num ${statTone(x)}">${x}</b></div>`).join('')}
     <div class="sq-kv"><span>כושר</span><b class="num">${Math.round(p.stamina ?? 100)}%</b></div>
     ${p.injured ? `<span class="chip r">🤕 עוד ${p.injured} משחקים</span>` : p.suspended ? '<span class="chip r">🟥 מושעה</span>' : ''}
@@ -363,8 +367,8 @@ function squadListHtml(club) {
   const order = { GK: 0, RB: 1, CB: 2, LB: 3, CDM: 4, CM: 5, CAM: 6, RW: 7, LW: 8, ST: 9 };
   const list = club.players.slice().sort((a, b) => squadSort === 'pos' ? (order[a.pos] - order[b.pos]) || b.ovr - a.ovr : squadSort === 'age' ? a.age - b.age : squadSort === 'value' ? b.valueM - a.valueM : b.ovr - a.ovr);
   const th = (k, l) => `<th><button class="sq-sort ${squadSort === k ? 'on' : ''}" data-sqsort="${k}">${l}</button></th>`;
-  return `<div class="scroll"><table class="tbl sq-tbl"><thead><tr><th></th><th style="text-align:start">שחקן</th>${th('pos', 'עמדה')}${th('ovr', 'דירוג')}${th('age', 'גיל')}${th('value', 'שווי')}<th>כושר</th><th>מצב</th></tr></thead><tbody>
-    ${list.map((p) => `<tr data-prow="${p.id}" class="${inXI.has(p.id) ? 'xi' : ''}"><td><span class="sq-face">${portraitHtml(p, club.homeColor)}</span></td><td style="text-align:start"><b>${escapeHtml(p.name)}</b> <span class="muted num">#${p.num || ''}</span></td><td><span class="chip">${escapeHtml(p.pos)}</span></td><td><b class="num sq-ovr ${cardTier(p)}">${p.ovr}</b></td><td class="num">${p.age}</td><td class="num">${money(p.valueM)}</td><td><div class="meter mini"><i style="width:${p.stamina ?? 100}%"></i></div></td><td>${p.injured ? '🤕' : p.suspended ? '🟥' : p.unhappy ? '😠' : inXI.has(p.id) ? '✅' : ''}</td></tr>`).join('')}
+  return `<div class="scroll"><table class="tbl sq-tbl"><thead><tr><th></th><th style="text-align:start">שחקן</th>${th('pos', 'עמדה')}${th('ovr', 'דירוג')}${th('age', 'גיל')}${th('value', 'שווי')}<th>כושר</th><th title="ציונים ב-5 המשחקים האחרונים">ביצועים</th><th>מצב</th></tr></thead><tbody>
+    ${list.map((p) => `<tr data-prow="${p.id}" class="${inXI.has(p.id) ? 'xi' : ''}"><td><span class="sq-face">${portraitHtml(p, club.homeColor)}</span></td><td style="text-align:start"><b>${escapeHtml(p.name)}</b> <span class="muted num">#${p.num || ''}</span></td><td><span class="chip">${escapeHtml(p.pos)}</span></td><td><b class="num sq-ovr ${cardTier(p)}">${p.ovr}</b></td><td class="num">${p.age}</td><td class="num">${money(p.valueM)}</td><td><div class="meter mini"><i style="width:${p.stamina ?? 100}%"></i></div></td><td>${formBadge(p)}</td><td>${p.injured ? '🤕' : p.suspended ? '🟥' : p.unhappy ? '😠' : inXI.has(p.id) ? '✅' : ''}</td></tr>`).join('')}
   </tbody></table></div>`;
 }
 
@@ -425,7 +429,7 @@ function fut(p, club, { slotIdx = null, bench = false } = {}) {
   const stars = Math.max(1, Math.min(5, Math.round((p.ovr - 55) / 8)));
   const kitShirt = career.selectedKit === 'away' ? club.awayColor : career.selectedKit === 'third' && club.thirdColor ? club.thirdColor : club.homeColor;
   return `<div class="fut ${tier} ${lineupSel && lineupSel.id === p.id ? 'sel' : ''}" data-pid="${p.id}" ${slotIdx != null ? `data-slot="${slotIdx}"` : ''} title="${escapeHtml(p.name)} • ${escapeHtml(TIER_HE[tier])}">
-    ${p.isUser ? '<span class="badge-u">אתה</span>' : ''}${p.injured ? `<span class="badge-inj" title="פצוע עוד ${p.injured} משחקים">🤕 <bdi class="num">${p.injured}</bdi></span>` : ''}${p.unhappy ? '<span class="badge-mood" title="לא מרוצה">😠</span>' : ''}
+    ${p.isUser ? '<span class="badge-u">אתה</span>' : ''}<span class="badge-form">${formBadge(p, { bar: false })}</span>${p.injured ? `<span class="badge-inj" title="פצוע עוד ${p.injured} משחקים">🤕 <bdi class="num">${p.injured}</bdi></span>` : ''}${p.unhappy ? '<span class="badge-mood" title="לא מרוצה">😠</span>' : ''}
     <div class="top"><div><div class="ovr">${p.ovr}</div><div class="pos">${p.pos}</div><div class="nat" title="${escapeHtml(NATIONS[p.nation] || p.nation || '')}">${escapeHtml(p.nation || '')}</div><div class="cr">${crestImg(club, 18)}</div></div></div>
     <div class="stars" aria-label="${stars} כוכבים">${'★'.repeat(stars)}</div>
     <div class="face">${portraitHtml(p, kitShirt)}</div>
