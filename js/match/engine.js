@@ -9,7 +9,7 @@ const CAMS = { far: [31, 42, 0.12, 0.55], broadcast: [21, 29, 0.55, 0.78], close
 // הכדור מוצג קטן יותר מרדיוס הפיזיקה כדי שייראה טבעי ליד השחקנים
 const VIS_R = 0.3;
 import { Sim } from './sim.js';
-import { lineupPlayers, venueOf } from '../data.js';
+import { lineupPlayers, venueOf, STYLES } from '../data.js';
 import { escapeHtml } from '../util.js';
 import { sfx, speak, line, startCrowd, stopCrowd, crowdLevel, unlock, playAnthem, stopAnthem, anthemTimeline } from '../audio.js';
 
@@ -78,10 +78,11 @@ class Game {
     this.oppName = this.trial ? `המילואים של ${opp.name}` : opp.name;
     const userIdx = 9;
     this.sim = new Sim({
-      teams: [{ players: myXI, name: myClub.name }, { players: oppXI, name: opp.name }],
+      teams: [{ players: myXI, name: myClub.name, formation: myClub.formation || '433' }, { players: oppXI, name: opp.name, formation: opp.formation || '433' }],
       diff: this.difficulty, mode: career.mode, userIdx,
       onEvent: (t, d) => this.onEvent(t, d),
     });
+    if (myClub.tactics) Object.assign(this.sim.tactics, myClub.tactics);
     this.buildDom();
     try { this.buildScene(); } catch (e) { this.fail(e); return; }
     this.bindInput();
@@ -110,7 +111,7 @@ class Game {
       <canvas class="gl"></canvas>
       <div class="hud">
         <div class="scoreboard"><div class="sb-team"><span class="kit" style="background:${L.c}"></span>${escapeHtml(L.code)}</div><div class="sb-score" id="sb-score">0 - 0</div><div class="sb-team">${escapeHtml(R.code)}<span class="kit" style="background:${R.c}"></span></div><div class="sb-clock" id="sb-clock">0'</div><div class="sb-comp">${escapeHtml(this.trial ? 'משחק מבחן' : this.fixture.compLabel)}${this.venue && this.venue.stadium ? ` • ${escapeHtml(this.venue.stadium)}` : ''}</div></div>
-        <div class="hud-btns"><button class="hud-btn" id="btn-pause" aria-label="השהה">⏸</button>${this.career.mode === 'manager' ? '<button class="hud-btn" id="btn-tactics" aria-label="טקטיקה">☰</button>' : ''}</div>
+        <div class="hud-btns"><button class="hud-btn" id="btn-pause" aria-label="השהה">⏸</button>${this.career.mode === 'manager' ? '<button class="hud-btn hud-wide" id="btn-tactics" aria-label="חילופים וטקטיקה">🔄 חילופים</button>' : ''}</div>
         <div class="commentary" id="commentary" style="opacity:0"></div>
         <canvas class="radar" id="radar" width="164" height="102"></canvas>
         <div class="power-meter" id="power"><i></i></div>
@@ -889,7 +890,8 @@ class Game {
     let selSlot = null;
     const render = () => {
       const mine = sim.players.filter((p) => p.team === 0);
-      div.innerHTML = `<div class="row"><h4>☰ טקטיקה מהירה</h4><span class="sp"></span><button class="hud-btn" data-x style="width:34px;height:34px">✕</button></div>
+      div.innerHTML = `<div class="row"><h4>🔄 חילופים וטקטיקה</h4><span class="sp"></span><button class="hud-btn" data-x style="width:34px;height:34px">✕</button></div>
+        <div><b style="font-size:12.5px">סגנון משחק</b><div class="opt-row" style="margin-top:4px;flex-wrap:wrap">${Object.entries(STYLES).map(([k, s]) => `<button class="opt ${(sim.tactics.style || 'balanced') === k ? 'on' : ''}" data-st="${k}">${escapeHtml(s.name)}</button>`).join('')}</div></div>
         <div><b style="font-size:12.5px">לחץ הגנתי</b><div class="opt-row" style="margin-top:4px">${[[0.7, 'נמוך'], [1, 'רגיל'], [1.3, 'גבוה']].map(([v, l]) => `<button class="opt ${sim.tactics.pressure === v ? 'on' : ''}" data-pr="${v}">${l}</button>`).join('')}</div></div>
         <div><b style="font-size:12.5px">קו הגנה</b><div class="opt-row" style="margin-top:4px">${[[-1, 'נמוך'], [0, 'רגיל'], [1, 'גבוה']].map(([v, l]) => `<button class="opt ${sim.tactics.line === v ? 'on' : ''}" data-ln="${v}">${l}</button>`).join('')}</div></div>
         <div><b style="font-size:12.5px">חילופים (<bdi class="num">${sim.subsUsed}/5</bdi>) • בחר שחקן ואז מחליף</b></div>
@@ -897,8 +899,9 @@ class Game {
         <div><b style="font-size:12.5px">ספסל</b></div>
         <div class="grid" style="gap:4px">${this.bench.map((b, i) => `<button class="btn btn-ghost btn-sm" data-bench="${i}" ${selSlot == null || sim.subsUsed >= 5 ? 'disabled' : ''} style="justify-content:space-between"><span>${escapeHtml(b.name)}</span><bdi class="num">${b.pos} ${b.ovr}</bdi></button>`).join('') || '<span class="muted">אין מחליפים</span>'}</div>`;
       div.querySelector('[data-x]').onclick = () => this.openTactics();
-      div.querySelectorAll('[data-pr]').forEach((b) => (b.onclick = () => { sim.tactics.pressure = +b.dataset.pr; render(); }));
-      div.querySelectorAll('[data-ln]').forEach((b) => (b.onclick = () => { sim.tactics.line = +b.dataset.ln; render(); }));
+      div.querySelectorAll('[data-st]').forEach((b) => (b.onclick = () => { const s = STYLES[b.dataset.st]; Object.assign(sim.tactics, { style: b.dataset.st, pressure: s.pressure, line: s.line }); this.myClub.tactics = { ...sim.tactics }; render(); }));
+      div.querySelectorAll('[data-pr]').forEach((b) => (b.onclick = () => { sim.tactics.pressure = +b.dataset.pr; this.myClub.tactics = { ...sim.tactics }; render(); }));
+      div.querySelectorAll('[data-ln]').forEach((b) => (b.onclick = () => { sim.tactics.line = +b.dataset.ln; this.myClub.tactics = { ...sim.tactics }; render(); }));
       div.querySelectorAll('[data-slot]').forEach((b) => (b.onclick = () => { selSlot = +b.dataset.slot; render(); }));
       div.querySelectorAll('[data-bench]').forEach((b) => (b.onclick = () => {
         const i = +b.dataset.bench; const data = this.bench[i];

@@ -1,6 +1,6 @@
 // מעטפת הקריירה וכל הלשוניות.
 import { escapeHtml, money, clamp, $, $$ } from './util.js';
-import { LEAGUES, LEAGUE_KEYS, POS_HE, POSITIONS, FORMATION_433, SLOT_XY, STAT_LABELS, STAT_LABELS_GK, PLAYSTYLES, NATIONS, cardTier, TIER_HE, lineupPlayers, teamStrength, COMPS, venueOf } from './data.js';
+import { LEAGUES, LEAGUE_KEYS, POS_HE, POSITIONS, STAT_LABELS, STAT_LABELS_GK, PLAYSTYLES, NATIONS, cardTier, TIER_HE, lineupPlayers, teamStrength, COMPS, venueOf, FORMATIONS, FORMATION_KEYS, formationOf, FORMATION_HINT, STYLES } from './data.js';
 import * as C from './career.js';
 import { crestImg, portraitHtml, kitSwatch, cropImageFile } from './art.js';
 import { saveCareer, savePhoto, isPersistent } from './storage.js';
@@ -155,7 +155,7 @@ function viewMatch(v) {
   const ok = $('#opp-kit', v); if (ok) ok.addEventListener('change', () => { career.opponentKit = ok.value; refresh(); });
   const day = $('#btn-day', v); if (day) day.addEventListener('click', () => { const r = C.advanceDay(career); if (!r.ok) toast(r.reason === 'match' ? 'יש משחק היום. שחק או דלג.' : 'העונה הסתיימה', 'err'); refresh(); });
   const jump = $('#btn-jump', v); if (jump) jump.addEventListener('click', () => { C.jumpToNextMatch(career); sfx('click'); refresh(); });
-  const play = $('#btn-play', v); if (play) play.addEventListener('click', () => { unlock(); hooks.playMatch && hooks.playMatch(fx); });
+  const play = $('#btn-play', v); if (play) play.addEventListener('click', () => { unlock(); preMatch(fx); });
   const skip = $('#btn-skip', v); if (skip) skip.addEventListener('click', () => doSkip(fx));
   const ns = $('#btn-newseason', v); if (ns) ns.addEventListener('click', doNewSeason);
 }
@@ -228,11 +228,33 @@ function fut(p, club, { slotIdx = null, bench = false } = {}) {
   </div>`;
 }
 
+// מסך ההרכבים לפני המשחק: שתי הקבוצות, המערכים, המאמנים והאצטדיון
+function miniPitch(club, F, flip) {
+  const lp = lineupPlayers(club);
+  return `<div class="mini-pitch ${flip ? 'flip' : ''}"><div class="half"></div><div class="circle"></div><div class="box t"></div><div class="box b"></div>
+    ${lp.map((p, i) => { const [x, y] = F.xy[i] || [50, 50]; return `<div class="mp-dot" style="left:${flip ? 100 - x : x}%;top:${flip ? 100 - y : y}%"><span class="mp-num" style="background:${club.homeColor};color:${isLightHex(club.homeColor) ? '#0f172a' : '#fff'}">${p.num || ''}</span><span class="mp-nm">${escapeHtml(p.name.split(' ').slice(-1)[0])}</span></div>`; }).join('')}</div>`;
+}
+function isLightHex(h) { const c = (h || '#000').replace('#', ''); const n = parseInt(c.length === 3 ? c.split('').map((x) => x + x).join('') : c, 16); return ((n >> 16) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) > 150; }
+function preMatch(fx) {
+  const mine = C.squadOf(career), opp = career.clubs[fx.opponent];
+  const home = fx.home ? mine : opp, away = fx.home ? opp : mine;
+  const coach = (c) => (c === mine && career.mode === 'manager' ? career.name : c.coach || '');
+  const ven = venueOf(home);
+  const side = (c) => { const F = formationOf(c.formation); return `<div class="pm-side"><div class="row" style="gap:8px">${crestImg(c, 40)}<div><b>${escapeHtml(c.name)}</b><div class="muted" style="font-size:12.5px">מערך <bdi class="num">${F.name}</bdi> • דירוג <bdi class="num">${teamStrength(c).toFixed(0)}</bdi> • 👔 ${escapeHtml(coach(c))}</div></div></div>${miniPitch(c, F, false)}</div>`; };
+  const md = openModal(`<h2>📋 ההרכבים</h2><p class="muted" style="margin:0 0 10px;text-align:center">🏟️ ${escapeHtml(ven.stadium)} • <bdi class="num">${ven.capacity.toLocaleString('he-IL')}</bdi> מקומות • ${escapeHtml(fx.compLabel)}</p>
+    <div class="pm-grid">${side(home)}${side(away)}</div>
+    <div class="row" style="margin-top:12px;justify-content:center">${career.mode === 'manager' ? '<button class="btn btn-ghost" data-pm="edit">✏️ שנה הרכב וטקטיקה</button>' : ''}<button class="btn btn-primary btn-lg" data-pm="go">▶ יוצאים למגרש</button></div>`, { cls: 'modal-wide' });
+  const go = md.m.querySelector('[data-pm=go]'); go.onclick = () => { md.close(); hooks.playMatch && hooks.playMatch(fx); };
+  const ed = md.m.querySelector('[data-pm=edit]'); if (ed) ed.onclick = () => { md.close(); career.activeTab = 'm_lineup'; lineupSel = null; renderShell(); };
+  setTimeout(() => go.focus(), 30);
+}
+
 function chemistry(club) {
   const lp = lineupPlayers(club);
   let links = 0;
   for (let i = 0; i < lp.length; i++) for (let j = i + 1; j < lp.length; j++) if (lp[i].nation === lp[j].nation) links++;
-  const posOk = lp.filter((p, i) => p.pos === FORMATION_433[i] || (FORMATION_433[i] === 'CM' && ['CDM', 'CAM'].includes(p.pos)) || (FORMATION_433[i] === 'CDM' && p.pos === 'CM')).length;
+  const FS = formationOf(club.formation).slots;
+  const posOk = lp.filter((p, i) => p.pos === FS[i] || (FS[i] === 'CM' && ['CDM', 'CAM'].includes(p.pos)) || (['CDM', 'CAM'].includes(FS[i]) && p.pos === 'CM')).length;
   return clamp(Math.round(62 + posOk * 2.4 + Math.min(10, links * 0.6)), 40, 100);
 }
 
@@ -242,17 +264,30 @@ function viewLineup(v) {
   const bench = club.players.filter((p) => !club.lineup.includes(p.id)).sort((a, b) => b.ovr - a.ovr);
   const avg = teamStrength(club).toFixed(1);
   const locked = career.mode === 'player';
+  const F = formationOf(club.formation);
+  const tac = club.tactics || { pressure: 1, line: 0 };
   v.innerHTML = `<div class="card">
-    <div class="lineup-top"><span class="chip g">מערך <bdi class="num">4-3-3</bdi></span><span class="chip b">דירוג ממוצע <bdi class="num">${avg}</bdi></span><span class="chip y">כימיה <bdi class="num">${chemistry(club)}</bdi></span><span class="sp"></span>
+    ${locked ? '' : `<div class="form-pick"><b>מערך</b><div class="opt-row">${FORMATION_KEYS.map((k) => `<button class="opt ${F === FORMATIONS[k] ? 'on' : ''}" data-form="${k}" title="${escapeHtml(FORMATION_HINT[k] || '')}"><bdi class="num">${FORMATIONS[k].name}</bdi></button>`).join('')}</div>
+      <span></span><span class="muted" style="font-size:12.5px">${escapeHtml(FORMATION_HINT[club.formation || '433'] || '')}</span>
+      <b>סגנון</b><div class="opt-row">${Object.entries(STYLES).map(([k, s]) => `<button class="opt ${(tac.style || 'balanced') === k ? 'on' : ''}" data-tst="${k}">${escapeHtml(s.name)}</button>`).join('')}</div>
+      <b>לחץ</b><div class="opt-row">${[[0.7, 'נמוך'], [1, 'רגיל'], [1.3, 'גבוה']].map(([x, l]) => `<button class="opt ${tac.pressure === x ? 'on' : ''}" data-tpr="${x}">${l}</button>`).join('')}</div>
+      <b>קו הגנה</b><div class="opt-row">${[[-1, 'נמוך'], [0, 'רגיל'], [1, 'גבוה']].map(([x, l]) => `<button class="opt ${tac.line === x ? 'on' : ''}" data-tln="${x}">${l}</button>`).join('')}</div>
+      <button class="btn btn-ghost btn-sm" id="btn-auto">✨ הרכב אוטומטי</button></div>`}
+    <div class="lineup-top"><span class="chip g">מערך <bdi class="num">${F.name}</bdi></span><span class="chip b">דירוג ממוצע <bdi class="num">${avg}</bdi></span><span class="chip y">כימיה <bdi class="num">${chemistry(club)}</bdi></span><span class="sp"></span>
       <button class="kit-btn ${career.selectedKit === 'home' ? 'selected' : ''}" data-kit="home">${kitSwatch(club.homeColor, club.homeShorts, 24)} בית</button>
       <button class="kit-btn ${career.selectedKit === 'away' ? 'selected' : ''}" data-kit="away">${kitSwatch(club.awayColor, club.awayShorts, 24)} חוץ</button></div>
     <p class="muted" style="margin:0 0 10px;font-size:13.5px">${locked ? '🔒 בקריירת שחקן ההרכב נקבע על ידי המאמן.' : 'לחיצה כפולה על שחקן ואז לחיצה כפולה על שחקן אחר מחליפה ביניהם (גם מהספסל). 📷 מעלה תמונת פנים.'}</p>
     <div class="pitch2d"><div class="lines"></div><div class="half"></div><div class="circle"></div><div class="box t"></div><div class="box b"></div>
-      ${lp.map((p, i) => `<div class="slot" style="left:${SLOT_XY[i][0]}%;top:${SLOT_XY[i][1]}%">${fut(p, club, { slotIdx: i })}</div>`).join('')}
+      ${lp.map((p, i) => `<div class="slot" style="left:${F.xy[i][0]}%;top:${F.xy[i][1]}%">${fut(p, club, { slotIdx: i })}${p.pos !== F.slots[i] ? `<span class="slot-pos" title="עמדה במערך">${escapeHtml(F.slots[i])}</span>` : ''}</div>`).join('')}
     </div></div>
     <div class="card" style="margin-top:14px"><h3>🪑 ספסל ומחליפים <span class="muted" style="font-size:13px">(<bdi class="num">${bench.length}</bdi>)</span></h3><div class="bench">${bench.map((p) => fut(p, club, { bench: true })).join('')}</div></div>
     <input type="file" accept="image/*" id="photo-in" class="hidden">`;
   $$('[data-kit]', v).forEach((b) => b.addEventListener('click', () => { career.selectedKit = b.dataset.kit; refresh(); }));
+  $$('[data-form]', v).forEach((b) => b.addEventListener('click', () => { if (C.setFormation(career, b.dataset.form)) { sfx('click'); toast(`המערך שונה ל-${FORMATIONS[b.dataset.form].name}`, 'ok'); save(); refresh(); } }));
+  $$('[data-tst]', v).forEach((b) => b.addEventListener('click', () => { const s = STYLES[b.dataset.tst]; C.setTactics(career, { style: b.dataset.tst, pressure: s.pressure, line: s.line }); sfx('click'); save(); refresh(); }));
+  $$('[data-tpr]', v).forEach((b) => b.addEventListener('click', () => { C.setTactics(career, { pressure: +b.dataset.tpr }); save(); refresh(); }));
+  $$('[data-tln]', v).forEach((b) => b.addEventListener('click', () => { C.setTactics(career, { line: +b.dataset.tln }); save(); refresh(); }));
+  const ab = $('#btn-auto', v); if (ab) ab.addEventListener('click', () => { C.autoLineup(career); sfx('coin'); toast('נבחר ההרכב הטוב ביותר למערך', 'ok'); save(); refresh(); });
   const fileIn = $('#photo-in', v);
   let photoTarget = null;
   $$('[data-cam]', v).forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); photoTarget = club.players.find((p) => p.id === b.dataset.cam); fileIn.value = ''; fileIn.click(); }));

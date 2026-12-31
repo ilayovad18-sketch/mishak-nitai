@@ -1,9 +1,9 @@
 // נקודת הכניסה: מסך בית, סטודיו יצירה, טעינת קריירות, הגדרות והפעלת משחק.
 import { escapeHtml, money, $, $$ } from './util.js';
-import { LEAGUES, LEAGUE_KEYS, CLUB_TEMPLATES, POS_HE, buildClub } from './data.js';
+import { LEAGUES, LEAGUE_KEYS, CLUB_TEMPLATES, POS_HE, buildClub, pickBestXI, FORMATIONS, FORMATION_KEYS, STYLES } from './data.js';
 import * as C from './career.js';
 import { crestImg, kitSwatch, portraitSvg, SKIN } from './art.js';
-import { loadSettings, saveSettings, loadCareers, deleteCareer, isPersistent } from './storage.js';
+import { loadSettings, saveSettings, loadCareers, countCareers, deleteCareer, isPersistent } from './storage.js';
 import { openModal, toast, confirmBox } from './ui-kit.js';
 import { mountCareer, renderShell, save, getCareer, showResultModal, afterMatch } from './ui.js';
 import { unlock, setSound, setSpeech, sfx } from './audio.js';
@@ -39,7 +39,7 @@ function showEntry() {
   $('#app').innerHTML = '';
   const entry = $('#entry');
   entry.classList.remove('hidden');
-  const saves = loadCareers();
+  const saveCount = countCareers();
   const dev = controlMode();
   entry.innerHTML = `<div id="entry-bg"></div>
   <div class="entry-shell">
@@ -58,7 +58,7 @@ function showEntry() {
       <button class="entry-card ult" data-mode="ultimate"><span class="ic">📦</span><h2>הקבוצה שלי</h2><p>קבוצה משלך עם שם וצבעים, פתח חבילות של שחקנים אמיתיים, קנה ומכור, ונצח את הליגה.</p></button>
       <button class="entry-card qm" id="btn-quick"><span class="ic">🎮</span><h2>משחק מהיר</h2><p>בחר כל שתי קבוצות מכל הליגות ושחק מיד, עם טקס פתיחה ושדרנות.</p></button>
     </div>
-    <div class="load-row"><button class="btn btn-ghost btn-lg" id="btn-load" ${saves.length ? '' : 'disabled'}>📂 טען קריירה שמורה <span class="chip ${saves.length ? 'g' : ''}"><bdi class="num">${saves.length}</bdi></span></button></div>
+    <div class="load-row"><button class="btn btn-ghost btn-lg" id="btn-load">📂 טען קריירה שמורה <span class="chip ${saveCount ? 'g' : ''}"><bdi class="num">${saveCount}</bdi></span></button></div>
     ${isPersistent() ? '' : '<p class="banner warn" style="margin-top:12px">⚠️ הדפדפן חוסם שמירה מקומית, ההתקדמות תישמר רק עד שתסגור את הדף.</p>'}
   </div>`;
   $$('[data-dev]', entry).forEach((b) => b.addEventListener('click', () => { settings.controlMode = b.dataset.dev; applySettings(); sfx('click'); showEntry(); }));
@@ -70,7 +70,15 @@ function showEntry() {
   startBackdrop();
 }
 
-async function startBackdrop() {
+let backdropTimer = 0;
+function startBackdrop() {
+  // הרקע התלת-ממדי נטען רק אחרי שהמסך כבר מוצג, וכך מסך הבית עולה מיד. בטלפון ובהפחתת תנועה נשאר רקע קל.
+  clearTimeout(backdropTimer);
+  if (controlMode() === 'mobile' || settings.reduceMotion || settings.quality === 'low') return;
+  const go = () => { backdropTimer = 0; loadBackdrop(); };
+  backdropTimer = setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(go, { timeout: 1500 }) : go()), 700);
+}
+async function loadBackdrop() {
   const host = $('#entry-bg');
   if (!host) return;
   try {
@@ -82,7 +90,7 @@ async function startBackdrop() {
     backdrop.attach($('#entry-bg'));
   } catch (e) { console.warn('backdrop', e); }
 }
-function stopBackdrop() { if (backdrop) backdrop.detach(); }
+function stopBackdrop() { clearTimeout(backdropTimer); if (backdrop) backdrop.detach(); }
 
 function showLoad() {
   const saves = loadCareers().sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
@@ -217,6 +225,10 @@ function showQuickMatch() {
       <div class="card" style="margin-top:12px"><div class="row" style="flex-wrap:wrap;gap:12px">
         <div><b style="font-size:13px;color:#cbd5e1">אני משחק עם</b><div class="opt-row" style="margin-top:5px"><button class="opt ${q.side === 'home' ? 'on' : ''}" data-side="home">קבוצת הבית</button><button class="opt ${q.side === 'away' ? 'on' : ''}" data-side="away">קבוצת החוץ</button></div></div>
         <label class="f" style="width:auto">רמת קושי<select id="qm-diff">${Object.entries(C.DIFFICULTY).map(([k, d]) => `<option value="${k}" ${settings.difficulty === k ? 'selected' : ''}>${d.label}</option>`).join('')}</select></label>
+        <label class="f" style="width:auto">המערך שלי<select id="qm-form"><option value="">אוטומטי</option>${FORMATION_KEYS.map((k) => `<option value="${k}" ${q.form === k ? 'selected' : ''}>${FORMATIONS[k].name}</option>`).join('')}</select></label>
+        <label class="f" style="width:auto">סגנון<select id="qm-style">${Object.entries(STYLES).map(([k, s]) => `<option value="${k}" ${(q.style || 'balanced') === k ? 'selected' : ''}>${s.name}</option>`).join('')}</select></label>
+        <label class="f" style="width:auto">המדים שלי<select id="qm-kit"><option value="home" ${q.kit !== 'away' ? 'selected' : ''}>בית</option><option value="away" ${q.kit === 'away' ? 'selected' : ''}>חוץ</option></select></label>
+        <label class="f" style="width:auto">אצטדיון<select id="qm-stad"><option value="">של קבוצת הבית</option>${[...new Map(CLUB_TEMPLATES.map((c) => [c.stadium, c])).values()].sort((x, y) => y.capacity - x.capacity).map((c) => `<option value="${escapeHtml(c.name)}" ${q.stad === c.name ? 'selected' : ''}>${escapeHtml(c.stadium)} (${Math.round(c.capacity / 1000)} אלף)</option>`).join('')}</select></label>
         <label class="check"><input type="checkbox" id="qm-cer" ${q.ceremony ? 'checked' : ''}> טקס פתיחה עם התקווה</label>
         <span class="sp"></span><button class="btn btn-ghost" id="qm-rand">🎲 הגרל</button><button class="btn btn-primary btn-lg" id="qm-go">⚽ שחק עכשיו</button>
       </div></div>`;
@@ -226,6 +238,10 @@ function showQuickMatch() {
     $$('[data-qc]', sh).forEach((el) => el.addEventListener('change', () => { q[el.dataset.qc] = el.value; if (q.h === q.a) q[el.dataset.qc === 'h' ? 'a' : 'h'] = null; render(); }));
     $$('[data-side]', sh).forEach((b) => b.addEventListener('click', () => { q.side = b.dataset.side; render(); }));
     $('#qm-cer', sh).addEventListener('change', (e) => { q.ceremony = e.target.checked; });
+    $('#qm-form', sh).addEventListener('change', (e) => { q.form = e.target.value; });
+    $('#qm-style', sh).addEventListener('change', (e) => { q.style = e.target.value; });
+    $('#qm-kit', sh).addEventListener('change', (e) => { q.kit = e.target.value; });
+    $('#qm-stad', sh).addEventListener('change', (e) => { q.stad = e.target.value; });
     $('#qm-diff', sh).addEventListener('change', (e) => { settings.difficulty = e.target.value; applySettings(); });
     $('#qm-rand', sh).onclick = () => { const all = CLUB_TEMPLATES; const x = all[Math.floor(Math.random() * all.length)]; let y = x; while (y === x) y = all[Math.floor(Math.random() * all.length)]; q.hl = x.league; q.h = x.name; q.al = y.league; q.a = y.name; sfx('click'); render(); };
     $('#qm-go', sh).onclick = () => startQuick(q);
@@ -238,7 +254,10 @@ function startQuick(q) {
   const H = buildClub(CLUB_TEMPLATES.find((c) => c.name === q.h), seed);
   const A = buildClub(CLUB_TEMPLATES.find((c) => c.name === q.a), seed + 7);
   const mine = q.side === 'home' ? H : A, opp = q.side === 'home' ? A : H;
-  const qc = { id: 'quick', quick: true, mode: 'manager', name: 'אני', clubs: { [H.name]: H, [A.name]: A }, club: mine.name, league: mine.league, difficulty: settings.difficulty, commentary: settings.commentary, selectedKit: 'home', opponentKit: 'auto', look: { skin: 'tan', hair: 'short', boots: '#22c55e' } };
+  if (q.form) { mine.formation = q.form; mine.lineup = pickBestXI(mine.players, q.form); }
+  const st = STYLES[q.style || 'balanced']; mine.tactics = { style: q.style || 'balanced', pressure: st.pressure, line: st.line };
+  if (q.stad) { const t = CLUB_TEMPLATES.find((c) => c.name === q.stad); if (t) { H.stadium = t.stadium; H.capacity = t.capacity; } }
+  const qc = { id: 'quick', quick: true, mode: 'manager', name: 'אני', clubs: { [H.name]: H, [A.name]: A }, club: mine.name, league: mine.league, difficulty: settings.difficulty, commentary: settings.commentary, selectedKit: q.kit === 'away' ? 'away' : 'home', opponentKit: 'auto', look: { skin: 'tan', hair: 'short', boots: '#22c55e' } };
   const fx = { opponent: opp.name, home: q.side === 'home', comp: 'friendly', compLabel: 'משחק ידידות', day: 1 };
   playQuick(qc, fx, q);
 }

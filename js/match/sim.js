@@ -1,6 +1,7 @@
 // סימולציית המשחק החי: פיזיקת כדור, AI של שחקנים ושוערים, חוקים והתחלות מחדש.
 // אין כאן DOM או רינדור, כדי שאפשר יהיה לבדוק את המנוע גם בלי דפדפן.
 import { HALF_W, HALF_D, GOAL_HALF, GOAL_H, BALL_R, NET_DEPTH } from './dims.js';
+import { formationOf, kickoffSpot, styleOf } from '../formations.js';
 
 const G = 17.5;
 const BOUNCE = -0.48;
@@ -9,9 +10,6 @@ const BASE_SPEED = 7.1;
 const SPRINT = 1.24;
 const CONTROL_R = 1.05;
 
-// מבנה 4-3-3 במסגרת הקבוצה (u לאורך כיוון ההתקפה, v לרוחב)
-const SHAPE = [[-58, 0], [-34, -24], [-39, -9], [-39, 9], [-34, 24], [-17, -14], [-25, 0], [-17, 14], [-3, -27], [-1, 0], [-3, 27]];
-const KICKOFF_SHAPE = [[-58, 0], [-30, -22], [-34, -8], [-34, 8], [-30, 22], [-14, -12], [-20, 0], [-14, 12], [-3, -24], [-1.2, 0.6], [-3, 24]];
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const len = (x, z) => Math.sqrt(x * x + z * z);
@@ -36,10 +34,11 @@ export class Sim {
     this.score = [0, 0];
     this.state = 'kickoff';
     this.stateT = 0;
-    this.tactics = { pressure: 1, line: 0 }; // של קבוצת המשתמש
+    this.tactics = { pressure: 1, line: 0, style: 'balanced' }; // של קבוצת המשתמש
     this.subsUsed = 0;
     this.ball = { x: 0, y: BALL_R, z: 0, vx: 0, vy: 0, vz: 0, spin: 0, owner: null, lastTeam: 0, lastKicker: null, lastPasser: null, passTarget: null, shot: null, noTouch: null, noTouchT: 0, rot: 0 };
     this.players = [];
+    this.forms = teams.map((tm) => formationOf(tm.formation));
     teams.forEach((tm, ti) => {
       tm.players.forEach((d, i) => {
         this.players.push(this.makeEntity(d, ti, i));
@@ -63,6 +62,7 @@ export class Sim {
       stamina: d.stamina ?? 100, sprinting: false,
       act: null, actT: 0, stun: 0, skillT: 0, kickCd: 0, decideT: Math.random() * 0.3, holdT: 0,
       dive: null, celebrate: null, emote: null, id: team * 11 + slot,
+      role: this.forms[team].role[slot], anchor: this.forms[team].anchor === slot, wide: this.forms[team].wide.includes(slot), taker: this.forms[team].taker === slot,
     };
   }
 
@@ -77,13 +77,13 @@ export class Sim {
     Object.assign(b, { x: 0, y: BALL_R, z: 0, vx: 0, vy: 0, vz: 0, spin: 0, owner: null, passTarget: null, shot: null, noTouch: null });
     for (const p of this.players) {
       const d = this.dir(p.team);
-      let [u, v] = KICKOFF_SHAPE[p.slot];
-      if (p.team !== team && p.slot >= 8) u = -10 - (p.slot === 9 ? 0 : 2);
+      let [u, v] = kickoffSpot(this.forms[p.team], p.slot);
+      if (p.team !== team && p.role === 'A') u = -10 - (p.taker ? 0 : 2);
       p.x = u * d; p.z = v * d; p.vx = p.vz = 0; p.speed = 0;
       p.heading = d > 0 ? Math.PI / 2 : -Math.PI / 2;
       p.act = null; p.stun = 0; p.dive = null; p.celebrate = null; p.emote = null;
     }
-    const taker = this.players.find((p) => p.team === team && p.slot === 9);
+    const taker = this.players.find((p) => p.team === team && p.taker);
     taker.x = -0.9 * this.dir(team); taker.z = 0;
     b.owner = taker; b.lastTeam = team;
     this.state = 'kickoff'; this.stateT = 0;
@@ -294,19 +294,20 @@ export class Sim {
   shapeTarget(p, possTeam) {
     const b = this.ball;
     const d = this.dir(p.team);
-    const [bu, bv] = SHAPE[p.slot];
+    const [bu, bv] = this.forms[p.team].shape[p.slot];
     const ballU = b.x * d;
     const poss = possTeam === p.team;
     const line = p.team === this.userTeam ? this.tactics.line * 5 : 0;
     let shift = clamp(ballU * 0.6 + (poss ? 13 : -6) + line, -22, 36);
     let u = bu + shift;
-    if (poss && p.slot >= 8) u = Math.max(u + 6, ballU + 11 + Math.sin(this.clock * 0.7 + p.slot) * 5);
-    if (poss && p.slot >= 5 && p.slot <= 7) u = Math.max(u, ballU - 4 + (p.slot === 6 ? -6 : 3));
-    if (poss && (p.slot === 1 || p.slot === 4)) u += 6;
-    if (!poss && p.slot <= 4) u = Math.min(u, ballU - 3);
+    if (poss && p.role === 'A') u = Math.max(u + 6, ballU + 11 + Math.sin(this.clock * 0.7 + p.slot) * 5);
+    if (poss && p.role === 'M') u = Math.max(u, ballU - 4 + (p.anchor ? -6 : 3));
+    if (poss && p.wide) u += 6;
+    if (!poss && (p.role === 'D' || p.role === 'G')) u = Math.min(u, ballU - 3);
     u = clamp(u, -56, poss ? 52 : 40);
     let v = bv * 0.88 + (b.z * d) * 0.28;
-    if (poss && p.slot >= 8) v = bv * 0.95 + (b.z * d) * 0.15;
+    if (poss && p.wide && p.team === this.userTeam) v += Math.sign(bv) * styleOf(this.tactics.style).wing;
+    if (poss && p.role === 'A') v = bv * 0.95 + (b.z * d) * 0.15;
     v = clamp(v, -HALF_D + 2, HALF_D - 2);
     return [u * d, v * d];
   }
@@ -359,7 +360,7 @@ export class Sim {
   aiCarrier(p, dt) {
     const b = this.ball;
     if (this.state === 'kickoff') {
-      if (this.stateT > 0.55 && (p.team !== this.userTeam || p !== this.controlled)) { this.state = 'play'; const t = this.players.find((q) => q.team === p.team && q.slot === 6); this.pass(p, t, false); }
+      if (this.stateT > 0.55 && (p.team !== this.userTeam || p !== this.controlled)) { this.state = 'play'; const t = this.players.find((q) => q.team === p.team && q.anchor); this.pass(p, t, false); }
       p.tvx = p.tvz = 0;
       return;
     }
@@ -393,10 +394,11 @@ export class Sim {
       }
       const pressured = nearOpp < 2.8;
       const space = ahead > 7;
-      let passP = pressured ? 0.38 : space ? 0.03 : 0.12;
-      if (p.slot <= 4 && p.x * d < -20) passP += 0.25; // מגינים מוסרים מהר יותר
-      if (!pressured && this.rng() < 0.12) {
-        const runner = this.players.filter((q) => q.team === p.team && q.slot >= 8 && (q.x - p.x) * d > 4 && (q.x - p.x) * d < 34 && q.x * d < HALF_W - 14)
+      const st = p.team === this.userTeam ? styleOf(this.tactics.style) : styleOf('balanced');
+      let passP = (pressured ? 0.38 : space ? 0.03 : 0.12) * st.keep;
+      if ((p.role === 'D' || p.role === 'G') && p.x * d < -20) passP += 0.25; // מגינים מוסרים מהר יותר
+      if (!pressured && this.rng() < 0.12 * st.direct) {
+        const runner = this.players.filter((q) => q.team === p.team && q.role === 'A' && (q.x - p.x) * d > 4 && (q.x - p.x) * d < 34 && q.x * d < HALF_W - 14)
           .map((q) => ({ q, room: this.roomBehind(q) })).filter((o) => o.room > 7).sort((a, b) => b.room - a.room)[0];
         if (runner) { this.pass(p, runner.q, false, Math.min(9, runner.room - 2)); this.emit('through', { p }); return; }
       }

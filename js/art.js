@@ -11,19 +11,48 @@ const SHAPES = [
   'M14 6 H86 V56 Q86 84 50 98 Q14 84 14 56 Z',
 ];
 
+// סמל מועדון מקורי: מגן או תג עגול בצבעי הקבוצה, עם דוגמה, סמליל ושם. לא העתק של הסמל הרשמי.
+const EMBLEMS = [
+  // כדור
+  '<circle cx="50" cy="50" r="15" fill="#fff" stroke="#0b1220" stroke-width="2.5"/><path d="M50 41 l7 5 -2.7 8.2 h-8.6 L43 46 Z" fill="#0b1220"/><path d="M50 35v6M57 46l7.5-3M54.3 54.2l4.5 6.5M45.7 54.2l-4.5 6.5M43 46l-7.5-3" stroke="#0b1220" stroke-width="2"/>',
+  // כוכב
+  '<path d="M50 32 l5.6 11.4 12.6 1.8 -9.1 8.9 2.2 12.5 L50 60.7 38.7 66.6 40.9 54.1 31.8 45.2 44.4 43.4 Z" fill="#fde047" stroke="#0b1220" stroke-width="2"/>',
+  // כתר
+  '<path d="M33 60 L35 40 L43 50 L50 36 L57 50 L65 40 L67 60 Z" fill="#fde047" stroke="#0b1220" stroke-width="2.2" stroke-linejoin="round"/><rect x="33" y="60" width="34" height="5" rx="1.5" fill="#fde047" stroke="#0b1220" stroke-width="2"/>',
+  // מגדל
+  '<path d="M38 66 V44 h4 v-6 h5 v6 h6 v-6 h5 v6 h4 v22 Z" fill="#f8fafc" stroke="#0b1220" stroke-width="2.2" stroke-linejoin="round"/><path d="M46 66 v-9 a4 4 0 0 1 8 0 v9" fill="#0b1220"/>',
+  // ברק
+  '<path d="M54 32 L38 54 h11 l-4 16 17-24 h-11 Z" fill="#fde047" stroke="#0b1220" stroke-width="2.2" stroke-linejoin="round"/>',
+  // גלים
+  '<path d="M32 46 q4.5-5 9 0 t9 0 t9 0 t9 0 M32 55 q4.5-5 9 0 t9 0 t9 0 t9 0" fill="none" stroke="#f8fafc" stroke-width="4" stroke-linecap="round"/><circle cx="50" cy="38" r="4" fill="#fde047"/>',
+  // נשר מופשט (כנפיים)
+  '<path d="M50 38 L58 46 L72 40 L64 56 L54 56 L50 66 L46 56 L36 56 L28 40 L42 46 Z" fill="#f8fafc" stroke="#0b1220" stroke-width="2.2" stroke-linejoin="round"/>',
+  // לפיד
+  '<path d="M46 50 h8 l-2 18 h-4 Z" fill="#f8fafc" stroke="#0b1220" stroke-width="2"/><path d="M50 30 q9 9 4 18 h-8 q-5-9 4-18 Z" fill="#f97316" stroke="#0b1220" stroke-width="2"/>',
+];
+
 export function crestSvg(club, size = 40) {
-  const h = hashStr(club.name);
-  const shape = SHAPES[h % SHAPES.length];
-  const a = club.homeColor, b = club.homeShorts;
-  const txt = isLight(a) ? '#0f172a' : '#ffffff';
-  const pattern = h % 3;
-  const id = 'cg' + (h % 100000);
+  const h = hashStr(club.en || club.name) >>> 0;
+  const a = club.homeColor || '#1d4ed8', b = club.homeShorts && club.homeShorts !== a ? club.homeShorts : (club.awayColor || '#f8fafc');
+  const id = 'cr' + (h % 1000003);
+  const round = h % 4 === 2;
+  const shape = round ? 'M50 4 A46 46 0 1 1 49.9 4 Z' : SHAPES[(h >>> 3) % SHAPES.length];
+  const inner = round ? 'M50 17 A33 33 0 1 1 49.9 17 Z' : shape;
+  const pat = (h >>> 5) % 5;
   let deco = '';
-  if (pattern === 0) deco = `<path d="M0 40 H100 V60 H0 Z" fill="${b}" opacity=".9" clip-path="url(#${id})"/>`;
-  else if (pattern === 1) deco = `<path d="M38 0 H62 V100 H38 Z" fill="${b}" opacity=".9" clip-path="url(#${id})"/>`;
-  else deco = `<path d="M0 0 L100 100 V70 L30 0 Z" fill="${b}" opacity=".85" clip-path="url(#${id})"/>`;
-  const star = `<path d="M50 14 l3.2 6.6 7.2 1 -5.2 5 1.2 7.2 -6.4-3.4 -6.4 3.4 1.2-7.2 -5.2-5 7.2-1 Z" fill="#fde047"/>`;
-  return `<svg class="crest" width="${size}" height="${size}" viewBox="0 0 100 100" role="img" aria-label="${escapeHtml(club.name)}"><defs><clipPath id="${id}"><path d="${shape}"/></clipPath><linearGradient id="${id}g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".35"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient></defs><path d="${shape}" fill="${a}" stroke="#0b1220" stroke-width="5"/>${deco}<path d="${shape}" fill="url(#${id}g)"/>${star}<text x="50" y="70" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-weight="900" font-size="25" fill="${txt}" stroke="${isLight(a) ? 'none' : '#0008'}" stroke-width="1">${escapeHtml(club.code)}</text><path d="${shape}" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="2"/></svg>`;
+  if (pat === 0) deco = `<path d="M30 0 h12 v100 h-12 Z M58 0 h12 v100 h-12 Z" fill="${b}"/>`; // פסים אנכיים
+  else if (pat === 1) deco = `<path d="M0 0 H50 V100 H0 Z" fill="${b}"/>`; // חצוי
+  else if (pat === 2) deco = `<path d="M-10 70 L70 -10 H96 L-10 96 Z" fill="${b}"/>`; // אלכסון
+  else if (pat === 3) deco = `<path d="M0 0 H100 V30 H0 Z" fill="${b}"/>`; // ראש בצבע שני
+  else deco = `<path d="M50 0 L100 0 L100 100 L50 100 Z M0 0 L50 0 L50 100 L0 100 Z" fill="none"/><path d="M0 0 H34 V34 H0 Z M66 0 H100 V34 H66 Z M34 34 H66 V68 H34 Z M0 68 H34 V100 H0 Z M66 68 H100 V100 H66 Z" fill="${b}" opacity=".9"/>`; // משבצות
+  const emb = EMBLEMS[(h >>> 9) % EMBLEMS.length];
+  const code = escapeHtml(club.code || '');
+  const ring = round ? `<path id="${id}r" d="M50 89 A39 39 0 1 1 50.1 89" fill="none"/><text font-family="Inter,Arial,sans-serif" font-weight="900" font-size="9.5" letter-spacing="1.5" fill="#fff"><textPath href="#${id}r" startOffset="50%" text-anchor="middle">${escapeHtml((club.en || club.name).toUpperCase().slice(0, 26))}</textPath></text>` : '';
+  const banner = round ? '' : `<path d="M14 72 H86 L82 80 L86 88 H14 L18 80 Z" fill="#0b1220" opacity=".88"/><text x="50" y="84.5" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-weight="900" font-size="12" letter-spacing="1" fill="#fff">${code}</text>`;
+  const ringBg = round ? `<path d="${shape}" fill="#0b1220"/><path d="M50 9 A41 41 0 1 1 49.9 9 Z" fill="none" stroke="${b}" stroke-width="2"/>` : '';
+  return `<svg class="crest" width="${size}" height="${size}" viewBox="0 0 100 100" role="img" aria-label="${escapeHtml(club.name)}"><defs><clipPath id="${id}"><path d="${inner}"/></clipPath><linearGradient id="${id}g" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".38"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".22"/></linearGradient></defs>
+${ringBg}<path d="${inner}" fill="${a}"/><g clip-path="url(#${id})">${deco}</g><g transform="translate(0 ${round ? 0 : -4})">${emb}</g><path d="${inner}" fill="url(#${id}g)"/>
+<path d="${inner}" fill="none" stroke="#fde68a" stroke-width="2.5"/>${round ? '' : `<path d="${shape}" fill="none" stroke="#0b1220" stroke-width="4"/>`}${ring}${banner}</svg>`;
 }
 
 // מטמון סמלים כ-data URL (גיבוי פנימי, עובד ללא רשת)

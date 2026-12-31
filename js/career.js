@@ -1,5 +1,5 @@
 // מנוע הקריירה: יצירה, לוח שנה, משחקים, טבלאות, עצי נוקאאוט, כלכלה וחוקי התקדמות.
-import { LEAGUES, LEAGUE_KEYS, buildWorld, makeFreeAgents, makeScoutPool, teamStrength, lineupPlayers, makePlayer, playerValue, playerSalary, FORMATION_433, rankClubs, COMPS, pickBestXI } from './data.js';
+import { LEAGUES, LEAGUE_KEYS, buildWorld, makeFreeAgents, makeScoutPool, teamStrength, lineupPlayers, makePlayer, playerValue, playerSalary, rankClubs, COMPS, pickBestXI, formationOf } from './data.js';
 import { mulberry32, rint, clamp, pick, shuffle, colorDist, uid, money } from './util.js';
 
 export const YEAR = 2027;
@@ -8,9 +8,11 @@ export const DAYS_HE = ['א׳', 'ב׳', 'ג׳', 'ד׳', 'ה׳', 'ו׳', 'ש׳'];
 export const ROUND_HE = ['שמינית גמר', 'רבע גמר', 'חצי גמר', 'גמר'];
 
 export const DIFFICULTY = {
-  easy: { label: 'קל', aiSpeed: 0.80, pressure: 0.72, tackle: 0.42, shotAcc: 0.56, gkSave: 0.60, gkSpeed: 8.6, gkReach: 3.10, playerSpeed: 1.00 },
-  medium: { label: 'בינוני', aiSpeed: 0.96, pressure: 0.96, tackle: 0.64, shotAcc: 0.72, gkSave: 0.70, gkSpeed: 10.6, gkReach: 3.55, playerSpeed: 0.98 },
-  hard: { label: 'קשה', aiSpeed: 1.06, pressure: 1.15, tackle: 0.78, shotAcc: 0.83, gkSave: 0.77, gkSpeed: 12.0, gkReach: 3.90, playerSpeed: 0.95 },
+  beginner: { label: 'מתחיל', aiSpeed: 0.66, pressure: 0.55, tackle: 0.28, shotAcc: 0.42, gkSave: 0.48, gkSpeed: 7.4, gkReach: 2.8, playerSpeed: 1.04 },
+  amateur: { label: 'חובבן', aiSpeed: 0.74, pressure: 0.64, tackle: 0.35, shotAcc: 0.5, gkSave: 0.55, gkSpeed: 8.0, gkReach: 2.95, playerSpeed: 1.02 },
+  easy: { label: 'חצי מקצועי', aiSpeed: 0.80, pressure: 0.72, tackle: 0.42, shotAcc: 0.56, gkSave: 0.60, gkSpeed: 8.6, gkReach: 3.10, playerSpeed: 1.00 },
+  medium: { label: 'מקצועי', aiSpeed: 0.96, pressure: 0.96, tackle: 0.64, shotAcc: 0.72, gkSave: 0.70, gkSpeed: 10.6, gkReach: 3.55, playerSpeed: 0.98 },
+  hard: { label: 'רמה עולמית', aiSpeed: 1.06, pressure: 1.15, tackle: 0.78, shotAcc: 0.83, gkSave: 0.77, gkSpeed: 12.0, gkReach: 3.90, playerSpeed: 0.95 },
   legendary: { label: 'אגדי', aiSpeed: 1.13, pressure: 1.28, tackle: 0.88, shotAcc: 0.90, gkSave: 0.82, gkSpeed: 13.4, gkReach: 4.15, playerSpeed: 0.93 },
 };
 
@@ -475,7 +477,7 @@ export function putUserInLineup(career) {
   if (!me || club.lineup.includes(me.id)) return;
   const lp = lineupPlayers(club);
   let idx = lp.findIndex((q) => q.pos === me.pos);
-  if (idx < 0) idx = FORMATION_433.indexOf(me.pos);
+  if (idx < 0) idx = formationOf(club.formation).slots.indexOf(me.pos);
   if (idx < 0) idx = 9;
   club.lineup[idx] = me.id;
 }
@@ -811,7 +813,8 @@ export function installUltimateClub(clubs, opts, r) {
     club.players.push(c);
   }
   club.academy.forEach((p) => { p.club = name; });
-  club.lineup = pickBestXI(club.players);
+  club.formation = club.formation || '433'; club.tactics = club.tactics || { pressure: 1, line: 0 };
+  club.lineup = pickBestXI(club.players, club.formation);
   club.strength = Math.round(teamStrength(club));
   clubs[name] = club;
   return name;
@@ -861,7 +864,7 @@ export function quickSell(career, pid) {
   if (my.players.length <= 16) return { ok: false, reason: 'צריך לפחות 16 שחקנים בסגל' };
   const v = quickSellValue(p);
   my.players = my.players.filter((q) => q.id !== pid);
-  if (my.lineup.includes(pid)) { my.lineup = pickBestXI(my.players); }
+  if (my.lineup.includes(pid)) { my.lineup = pickBestXI(my.players, my.formation); }
   career.budgetM = Math.round((career.budgetM + v) * 10) / 10;
   addNews(career, `⚡ מכירה מהירה: ${p.name} תמורת ${money(v)}`);
   return { ok: true, value: v };
@@ -907,4 +910,24 @@ export function applyTraining(career) {
   if (career.mode === 'player' && t.intensity === 3) career.playerForm = clamp(career.playerForm + 2, 0, 100);
   t.log = [`${dayLabel(career.day)}: ${F.label} (${I.label})${improved.length ? ` • השתפרו: ${improved.join(', ')}` : ''}`, ...(t.log || [])].slice(0, 12);
   return improved;
+}
+
+// מערך וטקטיקה של קבוצת המשתמש
+export function setFormation(career, key) {
+  const club = career.clubs[career.club];
+  if (!formationOf(key) || club.formation === key) return false;
+  const keep = new Set(club.lineup);
+  club.formation = key;
+  // מעדיפים את השחקנים שכבר בהרכב, ומסדרים אותם במשבצות של המערך החדש
+  const pool = [...club.players.filter((p) => keep.has(p.id)), ...club.players.filter((p) => !keep.has(p.id)).map((p) => ({ ...p, ovr: p.ovr - 6 }))];
+  club.lineup = pickBestXI(pool, key);
+  return true;
+}
+export function autoLineup(career) {
+  const club = career.clubs[career.club];
+  club.lineup = pickBestXI(club.players, club.formation || '433');
+}
+export function setTactics(career, t) {
+  const club = career.clubs[career.club];
+  club.tactics = { pressure: 1, line: 0, ...(club.tactics || {}), ...t };
 }

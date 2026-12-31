@@ -107,7 +107,7 @@ label.f { display: grid; gap: 5px; font-weight: 700; font-size: 13px; color: #cb
 
 /* ---- מסך כניסה ---- */
 #entry { position: fixed; inset: 0; z-index: 900; overflow-y: auto; display: grid; place-items: center; padding: calc(24px + var(--sat)) 16px calc(24px + var(--sab)); }
-#entry-bg { position: fixed; inset: 0; z-index: -1; }
+#entry-bg { position: fixed; inset: 0; z-index: -1; background: radial-gradient(ellipse 120% 60% at 50% 110%, #1f7a2e 0, #0f3d1a 35%, transparent 60%), radial-gradient(circle at 15% 10%, rgba(255,247,214,.22), transparent 30%), radial-gradient(circle at 85% 10%, rgba(255,247,214,.22), transparent 30%), linear-gradient(180deg, #0b1628, #050a14); }
 #entry-bg canvas { width: 100% !important; height: 100% !important; display: block; }
 #entry-bg::after { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at center, rgba(5, 10, 20, 0.35), rgba(5, 10, 20, 0.85) 75%); }
 .entry-shell { width: 100%; max-width: 980px; padding: 30px; border-radius: var(--r-entry); background: rgba(8, 15, 30, 0.72); border: 1px solid var(--border); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 40px 120px -30px rgba(0, 0, 0, 0.8); position: relative; z-index: 1; }
@@ -525,3 +525,25 @@ button:focus-visible, select:focus-visible, input:focus-visible, .tab:focus-visi
 .ceremony .cer-info { pointer-events: none; margin-top: 10px; background: rgba(5,10,20,.66); border-radius: 14px; padding: 8px 14px; font-size: 14px; text-align: center; line-height: 1.6; }
 .next-match .venue { display: block; margin-top: 6px; font-size: 12px; color: var(--muted, #94a3b8); text-align: center; line-height: 1.4; }
 .next-match .coaches { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 6px 4px; border-top: 1px solid rgba(255,255,255,.08); }
+.hud-btn.hud-wide { width: auto; padding: 0 12px; font-weight: 800; font-size: 14px; }
+/* בחירת מערך וטקטיקה */
+.form-pick { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; margin-bottom: 12px; padding: 10px 12px; border-radius: 14px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07); }
+.form-pick .opt-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.form-pick #btn-auto { grid-column: 1 / -1; justify-self: start; }
+.opt { min-height: 34px; padding: 4px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.05); color: inherit; font: inherit; font-weight: 700; cursor: pointer; }
+.opt.on { background: #16a34a; border-color: #22c55e; color: #fff; }
+.slot .slot-pos { position: absolute; top: -8px; inset-inline-start: -6px; font-size: 10px; font-weight: 900; background: #f59e0b; color: #111; padding: 1px 5px; border-radius: 6px; }
+/* מסך ההרכבים לפני משחק */
+.modal.modal-wide { width: min(920px, 96vw); }
+.pm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (max-width: 640px) { .pm-grid { grid-template-columns: 1fr; } }
+.pm-side { display: grid; gap: 8px; }
+.mini-pitch { position: relative; aspect-ratio: 68 / 80; border-radius: 14px; overflow: hidden; background: repeating-linear-gradient(180deg, #1f7a2e 0 10%, #1a6e29 10% 20%); border: 2px solid rgba(255,255,255,.35); }
+.mini-pitch .half { position: absolute; left: 0; right: 0; top: 0; height: 2px; background: rgba(255,255,255,.45); }
+.mini-pitch .circle { position: absolute; left: 50%; top: 0; width: 26%; aspect-ratio: 1; border: 2px solid rgba(255,255,255,.4); border-radius: 50%; transform: translate(-50%, -50%); }
+.mini-pitch .box { position: absolute; left: 50%; width: 46%; height: 16%; border: 2px solid rgba(255,255,255,.4); transform: translateX(-50%); }
+.mini-pitch .box.b { bottom: -2px; }
+.mini-pitch .box.t { display: none; }
+.mp-dot { position: absolute; transform: translate(-50%, -50%); display: grid; justify-items: center; gap: 2px; width: 70px; }
+.mp-num { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font: 900 12.5px Inter, sans-serif; border: 2px solid rgba(255,255,255,.85); box-shadow: 0 2px 6px #0008; }
+.mp-nm { font-size: 11px; font-weight: 800; text-shadow: 0 1px 3px #000; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 70px; }

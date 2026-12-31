@@ -1,4 +1,5 @@
 // נתוני העולם: 6 ליגות אמיתיות עם הסגלים של עונת 2026-27, מאגרי שמות לשחקני נוער ויצירת שחקנים.
+import { FORMATIONS, FORMATION_KEYS, formationOf, FORMATION_HINT, STYLES, styleOf } from './formations.js';
 import { mulberry32, hashStr, pick, rint, clamp, shuffle } from './util.js';
 
 import PREMIER from './leagues/premier.js';
@@ -129,11 +130,10 @@ export const POS_HE = {
   LW: 'כנף שמאל', RW: 'כנף ימין', ST: 'חלוץ',
 };
 // סדר ההרכב 4-3-3 (משבצות במגרש)
-export const FORMATION_433 = ['GK', 'LB', 'CB', 'CB', 'RB', 'CM', 'CDM', 'CM', 'LW', 'ST', 'RW'];
+export const FORMATION_433 = FORMATIONS['433'].slots;
 // מיקומי משבצות על מגרש דו-ממדי (x: 0 שמאל..100 ימין, y: 0 חלוץ..100 שוער)
-export const SLOT_XY = [
-  [50, 90], [14, 70], [37, 74], [63, 74], [86, 70], [28, 48], [50, 56], [72, 48], [18, 22], [50, 14], [82, 22],
-];
+export const SLOT_XY = FORMATIONS['433'].xy;
+export { FORMATIONS, FORMATION_KEYS, formationOf, FORMATION_HINT, STYLES, styleOf };
 
 export const STAT_LABELS = ['מהי', 'בעי', 'מסי', 'כדר', 'הגנ', 'פיז'];
 export const STAT_LABELS_GK = ['צלי', 'תפי', 'בעי', 'רפל', 'מהי', 'מיק'];
@@ -204,17 +204,33 @@ export function makePlayer({ pos, ovr, age, nation, r, club, idPrefix = 'p' }) {
 // אילו עמדות יכולות למלא כל משבצת ב-4-3-3 (לפי סדר העדפה)
 const SLOT_FIT = {
   GK: ['GK'], LB: ['LB', 'CB', 'RB', 'CDM'], CB: ['CB', 'CDM', 'LB', 'RB'], RB: ['RB', 'CB', 'LB', 'CDM'],
-  CDM: ['CDM', 'CM', 'CB'], CM: ['CM', 'CDM', 'CAM'], LW: ['LW', 'RW', 'CAM', 'ST'], RW: ['RW', 'LW', 'CAM', 'ST'], ST: ['ST', 'LW', 'RW', 'CAM'],
+  CDM: ['CDM', 'CM', 'CB'], CM: ['CM', 'CDM', 'CAM'], CAM: ['CAM', 'CM', 'LW', 'RW', 'ST'], LW: ['LW', 'RW', 'CAM', 'ST'], RW: ['RW', 'LW', 'CAM', 'ST'], ST: ['ST', 'LW', 'RW', 'CAM'],
 };
-export function pickBestXI(players) {
+export function formationFit(players, fkey) {
+  const F = formationOf(fkey);
+  const byId = Object.fromEntries(players.map((p) => [p.id, p]));
+  const xi = pickBestXI(players, fkey).map((id) => byId[id]);
+  return xi.reduce((s, p, i) => s + (p && p.pos === F.slots[i] ? 1 : 0), 0);
+}
+export function bestFormationFor(players) {
+  const bias = { '433': 0.6, '4231': 0.5, '442': 0.2, '352': 0, '532': -0.3, '4141': 0.1, '451': -0.2 };
+  let best = '433', bs = -1;
+  for (const k of FORMATION_KEYS) { const sc = formationFit(players, k) + (bias[k] ?? -1); if (sc > bs) { bs = sc; best = k; } }
+  return best;
+}
+
+export function pickBestXI(players, fkey = '433') {
+  const F = formationOf(fkey);
+  const FORM = F.slots;
   const used = new Set();
   const slots = new Array(11).fill(null);
-  const order = [0, 2, 3, 6, 9, 1, 4, 5, 7, 10, 8];
+  const rank = { GK: 0, CB: 1, CDM: 2, ST: 3, LB: 4, RB: 4, CM: 5, CAM: 6, LW: 7, RW: 7 };
+  const order = FORM.map((_, i) => i).sort((a, b) => rank[FORM[a]] - rank[FORM[b]]);
   const avail = players.filter((p) => !p.injured && !p.suspended);
   for (let pass = 0; pass < 4; pass++) {
     for (const i of order) {
       if (slots[i]) continue;
-      const pos = SLOT_FIT[FORMATION_433[i]][pass];
+      const pos = SLOT_FIT[FORM[i]][pass];
       if (!pos) continue;
       let best = null;
       for (const p of avail) if (!used.has(p.id) && p.pos === pos && (!best || p.ovr > best.ovr)) best = p;
@@ -224,7 +240,7 @@ export function pickBestXI(players) {
   for (let i = 0; i < 11; i++) {
     if (slots[i]) continue;
     let best = null;
-    for (const p of [...avail, ...players]) if (!used.has(p.id) && (FORMATION_433[i] === 'GK') === (p.pos === 'GK') && (!best || p.ovr > best.ovr)) best = p;
+    for (const p of [...avail, ...players]) if (!used.has(p.id) && (FORM[i] === 'GK') === (p.pos === 'GK') && (!best || p.ovr > best.ovr)) best = p;
     if (!best) for (const p of players) if (!used.has(p.id) && (!best || p.ovr > best.ovr)) best = p;
     if (best) { used.add(best.id); slots[i] = best.id; }
   }
@@ -273,8 +289,10 @@ export function buildClub(t, seed) {
     Object.assign(p, looksFor(sp.name, sp.nation, pr));
     return p;
   });
+  // מערך: זה שמתאים הכי טוב לעמדות הטבעיות של הסגל
+  const formation = bestFormationFor(players);
   // מספרי חולצה: קודם להרכב
-  const xi = pickBestXI(players);
+  const xi = pickBestXI(players, formation);
   const ordered = [...xi.map((id) => players.find((p) => p.id === id)), ...players.filter((p) => !xi.includes(p.id))];
   for (const p of ordered) p.num = numFor(p.pos);
   const academy = [];
@@ -288,7 +306,7 @@ export function buildClub(t, seed) {
   return {
     name: t.name, en: t.en, code: t.code, league: t.league, coach: t.coach,
     homeColor: t.homeColor, homeShorts: t.homeShorts, awayColor: t.awayColor, awayShorts: t.awayShorts,
-    budgetM: t.budgetM, strength: t.strength, stadium: t.stadium, capacity: t.capacity,
+    budgetM: t.budgetM, strength: t.strength, stadium: t.stadium, capacity: t.capacity, formation, tactics: { pressure: 1, line: 0 },
     players: ordered, lineup: xi, academy,
   };
 }

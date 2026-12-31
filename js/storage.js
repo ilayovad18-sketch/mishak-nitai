@@ -5,7 +5,7 @@ export const KEYS = {
   settings: 'champ_soccer_settings_v5',
   photos: 'champ_soccer_custom_photos_v1',
   portraits: 'champ_soccer_wiki_portraits_v1',
-  logos: 'champ_soccer_club_logos_v1',
+  logos: 'champ_soccer_club_logos_v2',
 };
 
 const memoryStore = new Map();
@@ -99,6 +99,11 @@ export function unpackCareer(c) {
   for (const club of Object.values(c.clubs)) { club.players = club.players.map(unpackPlayer); club.academy = (club.academy || []).map(unpackPlayer); }
   delete c.packed;
   return c;
+}
+
+export function countCareers() {
+  const list = safeGetStorage(KEYS.careers, []);
+  return Array.isArray(list) ? list.length : 0;
 }
 
 export function loadCareers() {
