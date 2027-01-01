@@ -12,6 +12,7 @@ export function onAccount(f) { listeners.add(f); return () => listeners.delete(f
 function emit() { listeners.forEach((f) => { try { f(session); } catch (e) { /* ignore */ } }); }
 
 export function current() { return session ? session.profile : null; }
+export function isAdmin() { return !!(session && session.profile && session.profile.is_admin); }
 export function token() { return session ? session.token : null; }
 export function signedIn() { return !!session; }
 export function chosenGuest() { return !!safeGetStorage(GUEST, false); }
@@ -56,6 +57,11 @@ export const ERR_HE = {
   already_on: 'האימות הדו-שלבי כבר פעיל',
   no_setup: 'צריך להתחיל את ההגדרה מחדש',
   bad_device: 'המכשיר לא נמצא',
+  pending: 'החשבון עוד מחכה לאישור של מנהל המשחק. אחרי האישור אפשר להיכנס',
+  blocked: 'החשבון הזה נחסם על ידי מנהל המשחק',
+  not_admin: 'רק מנהל המשחק יכול לעשות את זה',
+  is_admin: 'אי אפשר לשנות חשבון של מנהל אחר',
+  bad_action: 'הפעולה לא מוכרת',
 };
 export const errText = (e) => ERR_HE[(e && e.message) || e] || ERR_HE.server;
 
@@ -110,6 +116,8 @@ export async function register({ username, password, displayName, country, favor
   if (!password || password.length < 6) throw new Error('bad_password');
   const pw = await passPrint(username, password);
   const r = await rpc('nitai_register', { username, password: pw, device: deviceLabel(), display_name: displayName || username, country: country || 'ISR', favorite_team: favoriteTeam || '', avatar: avatar || {} });
+  // כשיש מנהל, חשבון חדש מחכה לאישור ולא מתחבר מיד
+  if (r && r.pending) return { pending: true, username: r.username || username };
   apply({ token: r.token, profile: r.profile });
   safeSetStorage(GUEST, false);
   return r.profile;
@@ -151,7 +159,7 @@ export async function call(fn, p = {}) {
   try {
     return await rpc(fn, { ...p, token: token() });
   } catch (e) {
-    if (e && e.message === 'not_signed_in' && session) apply(null);
+    if (e && ['not_signed_in', 'blocked', 'pending'].includes(e.message) && session) apply(null);
     throw e;
   }
 }
@@ -162,7 +170,7 @@ export async function refresh() {
   if (prof && session) { session = { ...session, profile: prof }; safeSetStorage(SESSION, session); emit(); }
   return prof;
 }
-export function setProfile(prof) { if (session && prof) { session = { ...session, profile: prof }; safeSetStorage(SESSION, session); emit(); } }
+export function setProfile(prof) { if (session && prof) { if (prof.is_admin === undefined && session.profile) prof = { ...prof, is_admin: session.profile.is_admin, pending_count: session.profile.pending_count }; session = { ...session, profile: prof }; safeSetStorage(SESSION, session); emit(); } }
 
 export function guestCareerCount() { return guestCareers().length; }
 export function adoptGuest() { return adoptGuestCareers(); }

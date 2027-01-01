@@ -10,7 +10,7 @@ const CAMS = { far: [31, 42, 0.12, 0.55], broadcast: [20, 50, 0.35, 0.7], close:
 // הכדור מוצג קטן יותר מרדיוס הפיזיקה כדי שייראה טבעי ליד השחקנים
 const VIS_R = 0.3;
 import { Sim, clockLabel } from './sim.js';
-import { applyConditions, pickConditions, pitchFor, WEATHER, TIMES } from './weather.js';
+import { applyConditions, pickConditions, pitchFor, WEATHER, TIMES, WEATHER_ICONS } from './weather.js';
 import { glovesColor } from '../player-pro.js';
 import * as Store from '../store.js';
 import { lineupPlayers, venueOf, STYLES, FORMATION_KEYS, formationOf } from '../data.js';
@@ -1032,7 +1032,7 @@ class Game {
     if (this.phaseT > 3.2) {
       this.phase = 'live'; this.phaseT = 0; sfx('whistle'); this.comment(line('kickoff'));
       if (this.bigMatch && this.fanfx && !this.kickFx) { this.kickFx = true; this.fanfx.celebrate(2); this.comment('היציעים בוערים! אבוקות וזיקוקים לכבוד המשחק הגדול'); }
-      if (this.sim.pitch) this.flash(`${this.cond.weather === 'snow' ? '❄️' : '🌧️'} ${this.sim.pitch.label}`);
+      if (this.sim.pitch) this.flash(`${WEATHER_ICONS[this.cond.weather] || '🌧️'} ${this.sim.pitch.label}`);
       const pro = this.career.mode === 'player' && this.career.pro;
       if (pro && pro.match && pro.match.length && !this.trial) setTimeout(() => { if (!this.destroyed) this.notify('pen', 'המשימות שלך במשחק', pro.match.map((m) => m.label).join(' • ')); }, this.sim.pitch ? 2400 : 300);
     }

@@ -77,7 +77,7 @@ function showEntry() {
       load: () => showLoad(),
       openSave: (id) => { const c = loadCareers().find((x) => x.id === id); if (c) { go(); openCareer(c); } },
       deleteSave: async (id) => { const c = loadCareers().find((x) => x.id === id); if (!c) return; if (await askDeleteCareer(c)) showEntry(); },
-      dashboard: () => { go(); openDashboard(); },
+      dashboard: (t) => { go(); openDashboard(t); },
       leaders: () => { go(); openLeaders(showEntry); },
       friends: () => { go(); openFriends(showEntry); },
       signin: () => { go(); openAuth(); },
@@ -570,7 +570,7 @@ function showQuickMatch(pre = {}) {
         <label class="f" style="width:auto">המדים שלי<select id="qm-kit"><option value="home" ${q.kit !== 'away' ? 'selected' : ''}>בית</option><option value="away" ${q.kit === 'away' ? 'selected' : ''}>חוץ</option>${Store.ownedOf('kit').map((id) => { const k = Store.kitOf(id); const v = `sp:${k.shirt}:${k.shorts}`; return `<option value="${v}" ${q.kit === v ? 'selected' : ''}>⭐ ${escapeHtml(Store.ITEMS[id].name)}</option>`; }).join('')}</select></label>
         <label class="f" style="width:auto">אצטדיון<select id="qm-stad"><option value="">של קבוצת הבית</option>${[...new Map(CLUB_TEMPLATES.map((c) => [c.stadium, c])).values()].sort((x, y) => y.capacity - x.capacity).map((c) => `<option value="${escapeHtml(c.name)}" ${q.stad === c.name ? 'selected' : ''}>${escapeHtml(c.stadium)} (${Math.round(c.capacity / 1000)} אלף)</option>`).join('')}</select></label>
         <label class="f" style="width:auto">⏱ אורך המשחק<select id="qm-len">${[['quick', 'דקה וחצי'], ['m3', '3 דקות'], ['normal', '4 דקות'], ['m5', '5 דקות'], ['long', '8 דקות'], ['m10', '10 דקות']].map(([k, l]) => `<option value="${k}" ${(settings.matchLen || 'quick') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-        <label class="f" style="width:auto">מזג אוויר<select id="qm-wx">${[['auto', 'אקראי'], ['clear', '☀️ בהיר'], ['rain', '🌧️ גשם'], ['snow', '❄️ שלג']].map(([k, l]) => `<option value="${k}" ${(q.weather || 'auto') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+        <label class="f" style="width:auto">מזג אוויר<select id="qm-wx">${[['auto', 'אקראי'], ['clear', '☀️ בהיר'], ['rain', '🌧️ גשם'], ['snow', '❄️ שלג'], ['fog', '🌫️ ערפל'], ['wind', '💨 רוח חזקה']].map(([k, l]) => `<option value="${k}" ${(q.weather || 'auto') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="f" style="width:auto">שעה<select id="qm-time">${[['auto', 'אקראי'], ['day', 'יום'], ['evening', 'ערב'], ['night', '🌙 לילה']].map(([k, l]) => `<option value="${k}" ${(q.time || 'auto') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         <label class="check"><input type="checkbox" id="qm-cer" ${q.ceremony ? 'checked' : ''}> טקס פתיחה עם התקווה</label>
         <label class="check qm-two"><input type="checkbox" id="qm-two" ${q.two ? 'checked' : ''}> 👥 שני שחקנים על אותו מכשיר</label>

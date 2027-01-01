@@ -1,4 +1,5 @@
 // מעטפת הקריירה וכל הלשוניות.
+import * as WX from './match/wxdata.js';
 import { formBadge, formOf } from './form.js';
 import * as Store from './store.js';
 import * as Pro from './player-pro.js';
@@ -521,11 +522,17 @@ function preMatch(fx) {
   const home = fx.home ? mine : opp, away = fx.home ? opp : mine;
   const coach = (c) => (c === mine && career.mode === 'manager' ? career.name : c.coach || '');
   const ven = venueOf(home);
+  const fc = WX.pickConditions(fx, mine.league);
   const side = (c) => { const F = formationOf(c.formation); return `<div class="pm-side"><div class="row" style="gap:8px">${crestImg(c, 40)}<div><b>${escapeHtml(c.name)}</b><div class="muted" style="font-size:12.5px">מערך <bdi class="num">${F.name}</bdi> • דירוג <bdi class="num">${teamStrength(c).toFixed(0)}</bdi> • 👔 ${escapeHtml(coach(c))}</div></div></div>${miniPitch(c, F, false)}</div>`; };
   const md = openModal(`<h2>📋 ההרכבים</h2><p class="muted" style="margin:0 0 10px;text-align:center">🏟️ ${escapeHtml(ven.stadium)} • <bdi class="num">${ven.capacity.toLocaleString('he-IL')}</bdi> מקומות • ${escapeHtml(fx.compLabel)}</p>
     <div class="pm-grid">${side(home)}${side(away)}</div>
+    <div class="pm-wx"><span class="pm-fc">תחזית: ${WX.WEATHER_ICONS[fc.weather] || ''} ${WX.WEATHER[fc.weather]}, ${WX.TIMES[fc.time]}</span>
+      <div class="pm-wx-row" role="group" aria-label="מזג אוויר">${WX.WEATHER_CHOICES.map(([k, l]) => `<button class="pm-chip ${(fx.weather || 'auto') === k ? 'on' : ''}" data-wx="${k}">${l}</button>`).join('')}</div>
+      <div class="pm-wx-row" role="group" aria-label="שעת המשחק">${WX.TIME_CHOICES.map(([k, l]) => `<button class="pm-chip ${(fx.time || 'auto') === k ? 'on' : ''}" data-tm="${k}">${l}</button>`).join('')}</div></div>
     <div class="row" style="margin-top:12px;justify-content:center"><label class="f" style="width:auto">⏱ אורך המשחק<select id="pm-len">${[['quick', 'דקה וחצי'], ['m3', '3 דקות'], ['normal', '4 דקות'], ['m5', '5 דקות'], ['long', '8 דקות'], ['m10', '10 דקות']].map(([k, l]) => `<option value="${k}" ${(career.matchLen || hooks.matchLen || 'quick') === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>${career.mode === 'manager' ? '<button class="btn btn-ghost" data-pm="edit">✏️ שנה הרכב וטקטיקה</button>' : ''}<button class="btn btn-primary btn-lg" data-pm="go">▶ יוצאים למגרש</button></div>`, { cls: 'modal-wide' });
   const go = md.m.querySelector('[data-pm=go]'); go.onclick = () => { career.matchLen = md.m.querySelector('#pm-len').value; fx.matchLen = career.matchLen; save(); md.close(); hooks.playMatch && hooks.playMatch(fx); };
+  md.m.querySelectorAll('[data-wx]').forEach((b) => (b.onclick = () => { fx.weather = b.dataset.wx; md.m.querySelectorAll('[data-wx]').forEach((x) => x.classList.toggle('on', x === b)); }));
+  md.m.querySelectorAll('[data-tm]').forEach((b) => (b.onclick = () => { fx.time = b.dataset.tm; md.m.querySelectorAll('[data-tm]').forEach((x) => x.classList.toggle('on', x === b)); }));
   const ed = md.m.querySelector('[data-pm=edit]'); if (ed) ed.onclick = () => { md.close(); career.activeTab = 'm_lineup'; lineupSel = null; renderShell(); };
   setTimeout(() => go.focus(), 30);
 }

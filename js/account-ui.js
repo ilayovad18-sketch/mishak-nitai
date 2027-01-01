@@ -81,6 +81,7 @@ export function showAuth(entry, { onDone, logoSvg = '' } = {}) {
         const prof = tab === 'login' ? await A.login(u, p, needCode ? $('#au-code', entry).value.trim() : '')
           : await A.register({ username: u, password: p, displayName: $('#au-name', entry).value.trim() || u, country: $('#au-country', entry).value, favoriteTeam: $('#au-team', entry).value });
         if (prof && prof.needCode) { needCode = true; saved = { u, p }; draw(); return; }
+        if (prof && prof.pending) { tab = 'login'; draw(); const b2 = $('.auth-msg', entry); if (b2) { b2.className = 'auth-msg info'; b2.textContent = `המשתמש ${prof.username} נוצר ומחכה לאישור של מנהל המשחק. אחרי האישור נכנסים כאן עם שם המשתמש והסיסמה.`; } const iu = $('#au-user', entry); if (iu) iu.value = prof.username; return; }
         needCode = false; saved = { u: '', p: '' };
         sfx('goal');
         toast(tab === 'login' ? `ברוך שובך, ${prof.display_name}!` : `המשתמש ${prof.username} נוצר. בהצלחה!`, 'ok');
@@ -264,9 +265,9 @@ export async function showDashboard(entry, { back, logoSvg = '', onOpenLeaders, 
         <div><b>${n(p.clean_sheets)}</b><span>רשת נקייה</span></div><div><b>${n(p.best_streak)}</b><span>רצף שיא</span></div><div><b>${n((p.coins || 0).toLocaleString('he-IL'))}</b><span>🪙 מטבעות</span></div>
         <div><b>${escapeHtml(A.MODE_HE[p.favorite_mode] || '-')}</b><span>מצב אהוב</span></div>
       </div>
-      <nav class="dash-tabs" role="tablist">${[['overview', 'סקירה'], ['stats', 'סטטיסטיקה'], ['history', 'היסטוריית משחקים'], ['ach', 'הישגים'], ['edit', 'עריכת פרופיל'], ['privacy', 'פרטיות ואבטחה']].map(([k, v]) => `<button role="tab" data-tab="${k}" class="${tab === k ? 'on' : ''}" aria-selected="${tab === k}">${v}</button>`).join('')}</nav>
+      <nav class="dash-tabs" role="tablist">${[['overview', 'סקירה'], ['stats', 'סטטיסטיקה'], ['history', 'היסטוריית משחקים'], ['ach', 'הישגים'], ['edit', 'עריכת פרופיל'], ['privacy', 'פרטיות ואבטחה'], ...(A.isAdmin() ? [['admin', `🛡️ ניהול משתמשים${A.current().pending_count ? ` (${A.current().pending_count})` : ''}`]] : [])].map(([k, v]) => `<button role="tab" data-tab="${k}" class="${tab === k ? 'on' : ''}" aria-selected="${tab === k}">${v}</button>`).join('')}</nav>
       ${failed ? `<div class="card err-card">${escapeHtml(failed)} <button class="btn btn-ghost btn-sm" data-act="retry">נסה שוב</button></div>` : ''}
-      <div class="dash-body">${!loaded ? '<div class="card"><p class="muted">טוען את הנתונים מהשרת...</p></div>' : tab === 'overview' ? overview() : tab === 'stats' ? statsTab() : tab === 'history' ? historyTab() : tab === 'ach' ? achTab() : tab === 'privacy' ? privacyHtml(prof) : editTab()}</div>
+      <div class="dash-body">${!loaded ? '<div class="card"><p class="muted">טוען את הנתונים מהשרת...</p></div>' : tab === 'admin' && A.isAdmin() ? '<div class="adm-box"><p class="muted">טוען את רשימת המשתמשים...</p></div>' : tab === 'overview' ? overview() : tab === 'stats' ? statsTab() : tab === 'history' ? historyTab() : tab === 'ach' ? achTab() : tab === 'privacy' ? privacyHtml(prof) : editTab()}</div>
     </div>`;
     $$('[data-tab]', entry).forEach((b) => b.onclick = () => { sfx('click'); tab = b.dataset.tab; draw(); });
     $('[data-act=back]', entry).onclick = () => back && back();
@@ -286,6 +287,7 @@ export async function showDashboard(entry, { back, logoSvg = '', onOpenLeaders, 
         } catch (e) { sv.disabled = false; toast(A.errText(e), 'err'); }
       };
     }
+    if (tab === 'admin' && A.isAdmin()) adminPanel($('.adm-box', entry));
     if (tab === 'privacy') bindPrivacy(entry, prof, { onProfile: (np) => { prof = np; }, redraw: () => draw(), onDeleted: () => { onLogout && onLogout(); } });
   };
   draw();
@@ -529,4 +531,57 @@ export function toastServerResult(r) {
   if (r.level_up) { setTimeout(() => toast(`עלית לרמה ${r.level_up}!`, 'ok'), t); t += 900; }
   (r.missions || []).forEach((m) => { setTimeout(() => toast(`🎯 משימה הושלמה: ${m.text}`, 'ok'), t); t += 900; });
   (r.achievements || []).forEach((a) => { setTimeout(() => toast(`${a.icon} הישג חדש: ${a.name}`, 'ok'), t); t += 900; });
+}
+
+
+// ===================== ניהול משתמשים (רק למנהל) =====================
+const ST_HE = { pending: ['⏳ ממתין לאישור', 'pend'], approved: ['✔ מאושר', 'ok'], blocked: ['⛔ חסום', 'blk'] };
+async function adminPanel(box) {
+  if (!box) return;
+  let users = [], filt = 'pending', q = '';
+  const load = async () => {
+    try { users = await A.call('nitai_admin_users'); if (!users.some((u) => u.status === 'pending') && filt === 'pending') filt = 'all'; draw(); }
+    catch (e) { box.innerHTML = `<div class="card err-card">${escapeHtml(A.errText(e))}</div>`; }
+  };
+  const draw = () => {
+    const cnt = (k) => users.filter((u) => k === 'all' || u.status === k).length;
+    const list = users.filter((u) => (filt === 'all' || u.status === filt) && (!q || (u.username + ' ' + u.display_name).toLowerCase().includes(q.toLowerCase())));
+    const chip = (k, l) => `<button class="st-chip ${filt === k ? 'on' : ''}" data-af="${k}">${l} <bdi class="num">${cnt(k)}</bdi></button>`;
+    box.innerHTML = `<div class="card adm-card">
+      <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><h3 style="margin:0">🛡️ ניהול משתמשים</h3><span class="sp"></span><button class="btn btn-ghost btn-sm" data-ar="1">↻ רענון</button></div>
+      <p class="muted" style="margin:6px 0 10px;font-size:13px">משתמש חדש לא יכול להיכנס עד שמאשרים אותו כאן. חסימה מנתקת אותו מכל המכשירים. מחיקה מוחקת את החשבון ואת כל הנתונים שלו לתמיד.</p>
+      <div class="st-bar">${chip('pending', '⏳ ממתינים')}${chip('approved', '✔ מאושרים')}${chip('blocked', '⛔ חסומים')}${chip('all', 'הכל')}<span class="sp"></span><input class="adm-q" type="search" placeholder="חיפוש שם" value="${escapeHtml(q)}" aria-label="חיפוש משתמש"></div>
+      <div class="adm-list">${list.map((u) => {
+        const [sl, sk] = ST_HE[u.status] || ST_HE.approved;
+        const btns = u.me ? '<span class="muted" style="font-size:12.5px">זה אתה</span>' : u.is_admin ? '<span class="muted" style="font-size:12.5px">🛡️ מנהל</span>'
+          : (u.status === 'pending' ? `<button class="btn btn-gold btn-sm" data-aa="approve" data-id="${u.id}">✔ אישור</button>` : '')
+          + (u.status === 'blocked' ? `<button class="btn btn-ghost btn-sm" data-aa="unblock" data-id="${u.id}">ביטול חסימה</button>` : `<button class="btn btn-ghost btn-sm" data-aa="block" data-id="${u.id}">⛔ חסימה</button>`)
+          + `<button class="btn btn-danger btn-sm" data-aa="delete" data-id="${u.id}">🗑 מחיקה</button>`;
+        return `<div class="adm-row ${sk}">${avatarOf(u, 44)}<div class="adm-info"><b>${escapeHtml(u.display_name)}</b> <span class="muted" dir="ltr">@${escapeHtml(u.username)}</span>${u.online ? ' <span class="adm-on">● מחובר</span>' : ''}
+          <div class="muted" style="font-size:12px"><span class="adm-st ${sk}">${sl}</span> • נרשם ${escapeHtml(fmtDate(u.created_at))} • <bdi class="num">${u.matches}</bdi> משחקים • רמה <bdi class="num">${u.level}</bdi></div></div>
+          <div class="adm-act">${btns}</div></div>`;
+      }).join('') || '<p class="muted" style="text-align:center;padding:14px">אין משתמשים ברשימה הזאת</p>'}</div></div>`;
+    $$('[data-af]', box).forEach((b) => (b.onclick = () => { filt = b.dataset.af; draw(); }));
+    const qi = $('.adm-q', box); qi.oninput = () => { q = qi.value; const pos = qi.selectionStart; draw(); const n2 = $('.adm-q', box); n2.focus(); try { n2.setSelectionRange(pos, pos); } catch (e) { /* ignore */ } };
+    $('[data-ar]', box).onclick = () => load();
+    $$('[data-aa]', box).forEach((b) => (b.onclick = async () => {
+      const u = users.find((x) => x.id === b.dataset.id); if (!u) return;
+      const act = b.dataset.aa;
+      let confirmWord = '';
+      if (act === 'block' && !(await confirmBox('לחסום את ' + u.display_name + '?', 'המשתמש ינותק מכל המכשירים ולא יוכל להיכנס עד שתבטל את החסימה. הנתונים שלו נשמרים.', { ok: 'חסימה' }))) return;
+      if (act === 'delete') {
+        if (!(await confirmBox('למחוק את ' + u.display_name + ' לתמיד?', 'החשבון, הדירוג, ההישגים והקריירות השמורות שלו יימחקו ואי אפשר לשחזר אותם.', { ok: 'מחיקה לתמיד' }))) return;
+        confirmWord = u.username;
+      }
+      b.disabled = true;
+      try {
+        await A.call('nitai_admin_set', { id: u.id, action: act, confirm: confirmWord });
+        toast(act === 'approve' ? `${u.display_name} אושר ויכול להיכנס` : act === 'block' ? `${u.display_name} נחסם` : act === 'unblock' ? `החסימה של ${u.display_name} בוטלה` : `${u.display_name} נמחק`, 'ok');
+        sfx('click');
+        try { await A.refresh(); } catch (e) { /* ignore */ }
+        await load();
+      } catch (e) { b.disabled = false; toast(A.errText(e), 'err'); }
+    }));
+  };
+  await load();
 }

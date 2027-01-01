@@ -2,33 +2,7 @@
 // הכול מקורי: חלקיקים פשוטים, תאורה וערפל. הגשם והשלג משנים גם את התנהגות הכדור.
 import * as THREE from 'three';
 
-export const WEATHER = { clear: 'בהיר', rain: 'גשם', snow: 'שלג' };
-export const TIMES = { day: 'יום', evening: 'ערב', night: 'לילה' };
-
-// בחירה קבועה לכל משחק בקריירה, לפי התאריך והליגה
-export function pickConditions(fixture, leagueKey = '', rnd = null) {
-  const seed = ((fixture.day || 1) * 2654435761 + (fixture.opponent || '').length * 97) >>> 0;
-  const r = rnd || (() => { let x = seed; return () => { x = (x * 1664525 + 1013904223) >>> 0; return x / 4294967296; }; })();
-  const day = fixture.day || 1;
-  const month = new Date(2027, 0, day).getMonth();
-  const winter = month === 11 || month <= 1;
-  const cold = ['bundesliga', 'premier', 'ligue1'].includes(leagueKey);
-  let weather = 'clear';
-  const w = r();
-  if (winter && cold && w < 0.16) weather = 'snow';
-  else if (w < (winter ? 0.34 : month >= 5 && month <= 8 ? 0.06 : 0.2)) weather = 'rain';
-  const cup = ['ucl', 'ecl', 'cwc'].includes(fixture.comp);
-  const t = r();
-  const time = cup ? 'night' : t < 0.3 ? 'day' : t < 0.7 ? 'evening' : 'night';
-  return { weather, time };
-}
-
-// השפעה על הכדור בסימולציה
-export function pitchFor(weather) {
-  if (weather === 'rain') return { friction: 0.945, bounce: -0.36, label: 'מגרש רטוב: הכדור מחליק מהר' };
-  if (weather === 'snow') return { friction: 0.89, bounce: -0.3, label: 'שלג: הכדור נעצר מהר יותר' };
-  return null;
-}
+export { WEATHER, WEATHER_ICONS, WEATHER_CHOICES, TIMES, TIME_CHOICES, pickConditions, pitchFor } from './wxdata.js';
 
 export function applyConditions(scene, renderer, { weather = 'clear', time = 'evening', low = false, neon = false } = {}) {
   let hemi = null, sun = null;
@@ -43,6 +17,8 @@ export function applyConditions(scene, renderer, { weather = 'clear', time = 'ev
   if (time === 'day') set('#8fbfe8', 0.0018, 1.05, 1.3, '#fff3d6', 1.0);
   else if (time === 'night') set('#03070f', 0.0032, 0.5, 1.25, '#eaf2ff', 1.05);
   if (weather === 'rain') { if (scene.fog) scene.fog.density *= 1.9; if (hemi) hemi.intensity *= 0.8; if (sun) sun.intensity *= 0.75; if (time === 'day') scene.background = new THREE.Color('#6f8597'); }
+  if (weather === 'fog') { if (scene.fog) { scene.fog.density *= 4.2; scene.fog.color = new THREE.Color(time === 'night' ? '#1a212b' : '#aeb8c2'); } scene.background = new THREE.Color(time === 'night' ? '#1a212b' : '#aeb8c2'); if (sun) sun.intensity *= 0.6; }
+  if (weather === 'wind') { if (time === 'day') scene.background = new THREE.Color('#9bb3c9'); }
   if (weather === 'snow') { if (scene.fog) { scene.fog.density *= 2.2; scene.fog.color = new THREE.Color(time === 'day' ? '#c9d6e3' : '#1b2533'); } if (time === 'day') scene.background = new THREE.Color('#b9c7d6'); }
 
   const parts = [];
@@ -116,6 +92,25 @@ export function applyConditions(scene, renderer, { weather = 'clear', time = 'ev
     // שכבת לחות או שלג דקה על הדשא
     const sheen = new THREE.Mesh(new THREE.PlaneGeometry(132, 86), new THREE.MeshBasicMaterial({ color: snow ? '#ffffff' : '#9fc3e8', transparent: true, opacity: snow ? 0.16 : 0.06, depthWrite: false }));
     sheen.rotation.x = -Math.PI / 2; sheen.position.y = 0.03; scene.add(sheen); parts.push(sheen);
+  }
+  if (weather === 'wind') {
+    const N = low ? 160 : 380;
+    const pos = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) { pos[i * 3] = (Math.random() - 0.5) * 120; pos[i * 3 + 1] = 0.3 + Math.random() * 9; pos[i * 3 + 2] = (Math.random() - 0.5) * 80; }
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const obj = new THREE.Points(geo, new THREE.PointsMaterial({ color: '#d6c9a8', size: 0.32, transparent: true, opacity: 0.75, depthWrite: false }));
+    obj.frustumCulled = false; scene.add(obj); parts.push(obj);
+    let t = 0;
+    fx = (dt) => {
+      t += dt;
+      const a = geo.attributes.position.array;
+      for (let i = 0; i < N; i++) {
+        const o = i * 3;
+        a[o + 2] += (14 + (i % 5) * 2) * dt; a[o + 1] += Math.sin(t * 3 + i) * dt * 0.8; a[o] += Math.cos(t * 2 + i * 0.3) * dt;
+        if (a[o + 2] > 45) { a[o + 2] = -45; a[o] = (Math.random() - 0.5) * 120; a[o + 1] = 0.3 + Math.random() * 9; }
+      }
+      geo.attributes.position.needsUpdate = true;
+    };
   }
   return { update: (dt, cam) => { if (fx) fx(dt, cam); }, dispose: () => { for (const p of parts) scene.remove(p); } };
 }

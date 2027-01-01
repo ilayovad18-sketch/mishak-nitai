@@ -1506,3 +1506,24 @@ img, svg, canvas, video { max-width: 100%; }
   .st-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); max-height: none; }
   .st-head h2 { font-size: 19px; }
 }
+
+/* בחירת מזג אוויר לפני משחק */
+.pm-wx { display: grid; gap: 6px; justify-items: center; margin-top: 10px; }
+.pm-fc { font-size: 13px; color: #cbd5e1; }
+.pm-wx-row { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.pm-chip { min-height: 36px; padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.04); color: inherit; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.pm-chip.on { background: rgba(56, 189, 248, 0.22); border-color: #38bdf8; color: #e0f2fe; }
+
+/* ניהול משתמשים */
+.adm-list { display: grid; gap: 8px; margin-top: 8px; }
+.adm-row { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 14px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08); }
+.adm-row.pend { border-color: rgba(250, 204, 21, 0.55); background: rgba(250, 204, 21, 0.07); }
+.adm-row.blk { opacity: 0.8; border-color: rgba(239, 68, 68, 0.45); }
+.adm-info { flex: 1; min-width: 0; }
+.adm-act { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.adm-st.pend { color: #fde68a; } .adm-st.ok { color: #86efac; } .adm-st.blk { color: #fca5a5; }
+.adm-on { color: #4ade80; font-size: 12px; }
+.adm-q { min-height: 36px; padding: 4px 10px; font-size: 13px; max-width: 180px; }
+@media (max-width: 640px) { .adm-row { flex-wrap: wrap; } .adm-act { width: 100%; justify-content: stretch; } .adm-act .btn { flex: 1; } }
+
+.act-card.adm-alert { border-color: rgba(250, 204, 21, 0.6); background: linear-gradient(180deg, rgba(250, 204, 21, 0.14), rgba(250, 204, 21, 0.04)); }

@@ -941,6 +941,7 @@ export class Sim {
         b.vx += ax * h; b.vz += az * h;
         b.spin *= Math.pow(0.6, h);
       }
+      if (this.pitch && this.pitch.wind && b.y > 0.6) b.vz += this.pitch.wind * Math.min(1, b.y / 3) * h;
       const px = b.x;
       b.x += b.vx * h; b.y += b.vy * h; b.z += b.vz * h;
       if (b.y < BALL_R) {
