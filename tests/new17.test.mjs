@@ -1,0 +1,16 @@
+import { CLUB_TEMPLATES, CAREER_TEMPLATES, QUICK_LEAGUE_KEYS, LEAGUE_KEYS, buildClub, buildWorld } from '/mnt/project-files/fc-game/js/data.js';
+import { updateForm, formOf, ratingFromStats } from '/mnt/project-files/fc-game/js/form.js';
+let f = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) f++; };
+const ic = CLUB_TEMPLATES.filter((t) => t.league === 'icons');
+ok(ic.length === 2 && ic.every((t) => t.squad.length >= 22), 'שתי קבוצות אייקונים עם סגל מלא ' + ic.map((t) => t.name + ':' + t.squad.length + ':' + t.strength).join(' '));
+ok(QUICK_LEAGUE_KEYS.includes('icons') && !LEAGUE_KEYS.includes('icons'), 'האייקונים במשחק מהיר ולא בקריירה');
+ok(!CAREER_TEMPLATES.some((t) => t.icons) && !Object.values(buildWorld(5)).some((c) => c.league === 'icons'), 'אין אייקונים בעולם של הקריירה');
+const c = buildClub(ic[0], 3); ok(c.players.length >= 22 && c.lineup.length === 11 && c.players.some((p) => p.name === 'פלה'), 'אפשר לבנות את קבוצת האייקונים, עם הרכב');
+const club = { players: [{ id: 'a', ovr: 80, pos: 'ST' }, { id: 'b', ovr: 80, pos: 'CB' }], lineup: ['a', 'b'] };
+for (let i = 0; i < 4; i++) updateForm(club, { ratings: { a: 5.2, b: 8.4 }, my: 1, op: 2 });
+ok(formOf(club.players[0]).face === '😟' && formOf(club.players[1]).face === '😄', 'פרצוף עצוב אחרי משחקים חלשים ושמח אחרי משחקים מצוינים');
+ok(club.players[0].formHist.length === 4, 'שומר את הציונים האחרונים');
+for (let i = 0; i < 8; i++) updateForm(club, { my: 2, op: 0, rnd: () => 0.5 });
+ok(club.players[0].formHist.length === 5, 'שומר רק 5 משחקים אחרונים');
+ok(ratingFromStats({ goals: 2, assists: 1, shots: 4, onTarget: 3, passes: 20, passOk: 17, tackles: 1, saves: 0 }, { won: 1 }) > 8, 'צמד ובישול נותנים ציון גבוה');
+console.log(f ? 'FAILED ' + f : 'ALL PASS');

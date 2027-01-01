@@ -196,7 +196,13 @@ function doSkip(fx) {
 }
 
 export function afterMatch(out) {
-  if (career.mode === 'manager' && Math.random() < 0.35) setTimeout(pressConference, 300);
+  if (career.mode !== 'manager' || !out) return;
+  // אחרי שסוגרים את חלון התוצאה, השדרן מחכה למאמן ליד המיקרופון
+  const busy = () => document.querySelector('.modal-wrap') || document.querySelector('#match-root');
+  const go = () => { if (!busy()) { obs.disconnect(); setTimeout(() => { if (!busy()) pressConference(out); }, 400); } };
+  const obs = new window.MutationObserver(go);
+  obs.observe(document.body, { childList: true });
+  setTimeout(go, 600);
 }
 
 export function showResultModal(fx, my, op, out, pensText = '') {
@@ -208,18 +214,77 @@ export function showResultModal(fx, my, op, out, pensText = '') {
     <div class="foot"><button class="btn btn-primary" data-close>המשך</button></div>`);
 }
 
-function pressConference() {
+// ראיון אחרי המשחק: שלוש שאלות מהשדרן לפי מה שקרה, ולכל תשובה יש השפעה
+function pressQuestions(out) {
+  const m = career.matchHistory && career.matchHistory[0];
+  const res = out.res;
+  const next = C.nextFixture ? C.nextFixture(career) : null;
+  const club = career.club;
+  const Q = [];
+  if (res === 'W') Q.push({ q: `ניצחון יפה של ${club}${m ? ` (${m.score})` : ''}. מה היה המפתח היום?`, a: [['השחקנים עבדו קשה ושיחקו כקבוצה אחת', { morale: 5, fans: 2 }], ['התוכנית הטקטית עבדה בדיוק כמו שתכננו', { board: 4, morale: 2 }], ['האמת, היה לנו קצת מזל', { morale: -2, fans: -1 }]] });
+  else if (res === 'D') Q.push({ q: 'תיקו. אתה מרוצה מהנקודה או שזה מרגיש כמו הפסד?', a: [['נקודה היא נקודה, ממשיכים הלאה', { morale: 2 }], ['היינו צריכים לנצח היום, אני לא מרוצה', { board: 2, morale: -2 }], ['השופט לקח לנו את הניצחון', { fans: 3, board: -4, morale: 1 }]] });
+  else Q.push({ q: `הפסד קשה${m ? ` (${m.score})` : ''}. מה השתבש?`, a: [['אני לוקח את האחריות, זה עליי', { morale: 4, board: 2 }], ['חלק מהשחקנים לא היו מספיק טובים היום', { morale: -6, board: 1 }], ['היריבה הייתה פשוט טובה יותר', { fans: -2, morale: 1 }]] });
+  const star = (() => { const c = C.squadOf(career); const h = c.players.filter((p) => (p.formHist || []).length).sort((a, b) => (b.formHist.at(-1) || 0) - (a.formHist.at(-1) || 0))[0]; return h; })();
+  if (star) Q.push({ q: `${star.name} בלט במשחק. מה אתה יכול להגיד עליו?`, a: [['הוא שחקן ענק, ויש לו עתיד גדול פה', { morale: 3, fans: 2 }], ['הוא עשה את העבודה, כמו כולם', { morale: 1 }], ['הוא יכול לתת עוד הרבה יותר', { morale: -1, board: 1 }]] });
+  if (next) Q.push({ q: `המשחק הבא נגד ${next.opponent}. מה ההערכה שלך?`, a: [['אנחנו הולכים לנצח, בלי ספק', { fans: 4, board: -1 }], ['משחק קשה, נתכונן כמו תמיד', { board: 2, morale: 1 }], ['נראה מה יהיה, אין הבטחות', { fans: -2 }]] });
+  else Q.push({ q: 'מה המטרה שלך עד סוף העונה?', a: [['לזכות בכל תואר אפשרי', { fans: 4 }], ['להשתפר ממשחק למשחק', { board: 3 }], ['קשה לי להבטיח משהו', { fans: -3, board: -2 }]] });
+  return Q.slice(0, 3);
+}
+function pressConference(out) {
   const app = $('#app');
   if (!app || app.classList.contains('hidden') || !career) return;
-  const q = C.PRESS_QUESTIONS[Math.floor(Math.random() * C.PRESS_QUESTIONS.length)];
-  const md = openModal(`<h2>🎤 מסיבת עיתונאים</h2><p style="font-size:16px"><b>כתב:</b> ${escapeHtml(q.q)}</p><div class="grid" style="gap:8px">${q.a.map((a, i) => `<button class="btn btn-ghost" data-ans="${i}" style="justify-content:flex-start;white-space:normal;text-align:start">${escapeHtml(a[0])}</button>`).join('')}</div>`);
-  $$('[data-ans]', md.m).forEach((b) => b.addEventListener('click', () => {
-    const d = q.a[+b.dataset.ans][1];
-    career.morale = clamp(career.morale + d, 10, 100);
-    md.close();
-    toast(d >= 0 ? `השחקנים אהבו את התשובה. מוראל +${d}` : `התשובה עוררה מתח בחדר ההלבשה. מוראל ${d}`, d >= 0 ? 'ok' : 'err');
-    refresh();
-  }));
+  const Q = pressQuestions(out);
+  let i = 0;
+  const tot = { morale: 0, fans: 0, board: 0 };
+  const md = openModal('<div id="pc-body"></div>', { cls: 'press-modal' });
+  const body = md.m.querySelector('#pc-body');
+  const show = () => {
+    const q = Q[i];
+    body.innerHTML = `<div class="pc-studio"><div class="pc-live">● שידור חי</div><div class="pc-reporter"><span class="pc-mic">🎙️</span><div><b>השדרן</b><span>אחרי המשחק • שאלה <bdi class="num">${i + 1}</bdi> מתוך <bdi class="num">${Q.length}</bdi></span></div></div><p class="pc-q">"${escapeHtml(q.q)}"</p></div>
+      <div class="grid" style="gap:8px;margin-top:10px">${q.a.map(([t], k) => `<button class="btn btn-ghost pc-ans" data-ans="${k}">${escapeHtml(t)}</button>`).join('')}</div>
+      <div class="foot"><button class="btn btn-ghost btn-sm" data-skip>בלי ראיון היום</button></div>`;
+    body.querySelectorAll('[data-ans]').forEach((b) => (b.onclick = () => {
+      const eff = q.a[+b.dataset.ans][1];
+      for (const k of Object.keys(eff)) tot[k] += eff[k];
+      sfx('click');
+      i++;
+      if (i < Q.length) show(); else finish();
+    }));
+    body.querySelector('[data-skip]').onclick = () => { md.close(); };
+  };
+  const finish = () => {
+    career.morale = clamp((career.morale ?? 60) + tot.morale, 10, 100);
+    career.fans = clamp((career.fans ?? 60) + tot.fans, 0, 100);
+    career.board = clamp((career.board ?? 60) + tot.board, 0, 100);
+    const part = (v, l) => (v ? `${l} ${v > 0 ? '+' : ''}${v}` : '');
+    const sum = [part(tot.morale, 'מוראל'), part(tot.fans, 'אוהדים'), part(tot.board, 'הנהלה')].filter(Boolean).join(' • ') || 'בלי שינוי';
+    C.addNews && C.addNews(career, `🎙️ ${career.name} דיבר אחרי המשחק`);
+    body.innerHTML = `<div class="pc-studio"><div class="pc-live">● סוף השידור</div><p class="pc-q">תודה רבה, בהצלחה במשחק הבא!</p></div><p style="text-align:center;font-weight:800">${escapeHtml(sum)}</p><div class="foot" style="justify-content:center"><button class="btn btn-primary" data-done>סגור</button></div>`;
+    body.querySelector('[data-done]').onclick = () => md.close();
+    save(); refresh();
+  };
+  show();
+}
+
+// טקס כדור הזהב: חושפים את השלישי, את השני ובסוף את הזוכה
+function showBallonDor(b) {
+  return new Promise((resolve) => {
+    const find = (x) => { const c = career.clubs[x.club]; return (c && c.players.find((q) => q.id === x.id)) || { name: x.name, pos: x.pos, nation: x.nation, ovr: x.ovr }; };
+    const card = (x, place) => {
+      const p = find(x), cl = career.clubs[x.club];
+      return `<div class="bd-card p${place} ${x.isUser || x.mine ? 'mine' : ''}" data-place="${place}"><span class="bd-place">${place === 1 ? '🏆' : place === 2 ? '🥈' : '🥉'}</span><div class="bd-face">${portraitHtml(p, cl ? cl.homeColor : '#1d4ed8')}</div><b>${escapeHtml(x.name)}</b><span>${cl ? crestImg(cl, 18) : ''} ${escapeHtml(x.club)}</span><em class="num">${x.ovr}</em></div>`;
+    };
+    const [w, s2, s3] = b.top;
+    const md = openModal(`<div class="bd-stage"><div class="bd-title">✨ טקס כדור הזהב <bdi class="num">${b.season}</bdi> ✨</div><p class="muted" style="text-align:center;margin:0">השחקן הכי טוב בעולם העונה</p>
+      <div class="bd-podium">${s2 ? card(s2, 2) : ''}${w ? card(w, 1) : ''}${s3 ? card(s3, 3) : ''}</div>
+      <div class="bd-msg" id="bd-msg">והמקום השלישי...</div>
+      <div class="foot" style="justify-content:center"><button class="btn btn-gold" id="bd-go">המשך לעונה החדשה</button></div></div>`, { cls: 'bd-modal', onClose: resolve });
+    const reveal = (place, text, delay) => setTimeout(() => { const el = md.m.querySelector(`[data-place="${place}"]`); if (el) el.classList.add('in'); const m = md.m.querySelector('#bd-msg'); if (m) m.textContent = text; sfx(place === 1 ? 'reveal' : 'click'); }, delay);
+    if (s3) reveal(3, `במקום השלישי: ${s3.name}`, 700);
+    if (s2) reveal(2, `במקום השני: ${s2.name}`, 2000);
+    reveal(1, w.isUser ? `🎉 אתה זוכה בכדור הזהב! כל העולם מדבר עליך` : w.mine ? `🎉 ${w.name} מהקבוצה שלך זוכה בכדור הזהב!` : `🏆 ${w.name} מ${w.club} זוכה בכדור הזהב!`, 3500);
+    md.m.querySelector('#bd-go').onclick = () => md.close();
+  });
 }
 
 async function doNewSeason() {
@@ -228,6 +293,7 @@ async function doNewSeason() {
   save(); // שמירה לפני ההחלטה, כדי שתהיה גרסה לחזור אליה
   C.finishRemaining(career);
   const res = C.newSeason(career);
+  if (res.ballon && res.ballon.winner) await showBallonDor(res.ballon);
   sfx('reveal');
   openModal(`<h2>🌟 עונה <bdi class="num">${career.season}</bdi> מתחילה</h2><p>סיימת את העונה הקודמת במקום <b><bdi class="num">${res.myPos}</bdi></b>.</p>${res.promoted ? `<div class="banner ok" style="margin-bottom:8px">⬆️ עלית ל${escapeHtml(res.promoted)}! ההנהלה והקהל בעננים.</div>` : ''}${res.relegated ? `<div class="banner warn" style="margin-bottom:8px">⬇️ ירדת ל${escapeHtml(res.relegated)}. ההנהלה מצפה לחזור מיד.</div>` : ''}${(res.wages || []).length ? `<p class="muted" style="font-size:13px">שכר מהחלטות קודמות ירד מהתקציב: ${res.wages.map(escapeHtml).join(' • ')}</p>` : ''}<div class="grid" style="gap:6px">${LEAGUE_KEYS.map((lk) => `<div class="champ" style="padding:8px 12px">🏆 ${escapeHtml(LEAGUES[lk].name)}: ${escapeHtml(res.summary[lk] || '')}</div>`).join('')}</div><div class="foot"><button class="btn btn-primary" data-close>קדימה</button></div>`);
   refresh();

@@ -217,12 +217,30 @@ export class PlayerModel {
       tip.scale.set(1.25, 0.85, 0.8);
       // לחיים וסנטר, כדי שהפנים לא ייראו כמו כדור
       const chin = add(this.head, new THREE.Mesh(geo('chin', () => new THREE.SphereGeometry(0.04, 10, 8)), skinM), 0, 0.13, 0.08, false); chin.scale.set(1.2, 0.75, 0.7);
-      this.mouth = add(this.head, new THREE.Mesh(geo('mouth', () => new THREE.SphereGeometry(0.03, 10, 6)), mat('#7f1d1d', { roughness: 0.5 })), 0, 0.158, 0.128, false);
-      this.mouth.scale.set(1.25, 0.25, 0.4);
-      if (beard) {
-        const bm = mat(hairColor, { roughness: 1, transparent: true, opacity: beard === 'full' ? 0.62 : 0.36, depthWrite: false });
-        const b = add(this.head, new THREE.Mesh(geo('beard', () => new THREE.SphereGeometry(0.12, 16, 10, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5)), bm), 0, 0.185, 0.03, false);
-        b.scale.set(0.99, 0.9, 1.06);
+    }
+    // פה: שפה עליונה ותחתונה בגוון כהה יותר של העור
+    {
+      const lc = new THREE.Color(skinHex).lerp(new THREE.Color('#a8453f'), 0.42).multiplyScalar(0.92);
+      const lipM = mat('#' + lc.getHexString(), { roughness: 0.42 });
+      const up = add(this.head, new THREE.Mesh(geo('lipU', () => new THREE.SphereGeometry(0.028, 10, 6)), lipM), 0, 0.166, 0.13, false); up.scale.set(1.2, 0.26, 0.42);
+      const lo = add(this.head, new THREE.Mesh(geo('lipL', () => new THREE.SphereGeometry(0.026, 10, 6)), lipM), 0, 0.152, 0.126, false); lo.scale.set(1.05, 0.34, 0.45);
+      this.mouth = lo;
+      if (lowDetail) { const n = add(this.head, new THREE.Mesh(geo('noseLow', () => new THREE.SphereGeometry(0.02, 6, 5)), skinM), 0, 0.21, 0.15, false); n.scale.set(0.9, 1.2, 0.9); }
+    }
+    // זקן, שפם או זיפים, לפי השחקן
+    this.beardKind = beard || null;
+    if (beard) {
+      const full = beard === 'full' || beard === 'long';
+      const bm = mat(hairColor, { roughness: 1, transparent: beard === 'stubble', opacity: beard === 'stubble' ? 0.42 : 1, depthWrite: beard !== 'stubble' });
+      if (beard === 'full' || beard === 'stubble' || beard === 'long') {
+        const b = add(this.head, new THREE.Mesh(geo('beard2', () => new THREE.SphereGeometry(0.123, lowDetail ? 10 : 16, 10, -Math.PI * 0.15, Math.PI * 1.3, Math.PI * 0.52, Math.PI * 0.42)), bm), 0, 0.2, 0.012, false);
+        b.rotation.y = Math.PI; b.scale.set(0.98, beard === 'long' ? 1.25 : 0.95, 1.08);
+        if (full) { const c = add(this.head, new THREE.Mesh(geo('beardChin', () => new THREE.SphereGeometry(0.05, 10, 8)), bm), 0, beard === 'long' ? 0.1 : 0.12, 0.085, false); c.scale.set(1.35, beard === 'long' ? 1.3 : 0.9, 0.8); }
+      }
+      if (beard === 'goatee') { const g = add(this.head, new THREE.Mesh(geo('goatee', () => new THREE.SphereGeometry(0.035, 10, 8)), bm), 0, 0.128, 0.105, false); g.scale.set(1.1, 1.0, 0.7); }
+      if (full || beard === 'goatee' || beard === 'mustache') {
+        const m = add(this.head, new THREE.Mesh(geo('mous', () => new THREE.CapsuleGeometry(0.011, 0.05, 3, 6)), bm), 0, 0.178, 0.138, false);
+        m.rotation.z = Math.PI / 2; m.scale.set(1.25, 1, 0.9);
       }
     }
     const hairM = hairMat(hairColor, lowDetail);
@@ -246,6 +264,19 @@ export class PlayerModel {
       const back = add(this.head, new THREE.Mesh(geo('longBack', () => new THREE.CapsuleGeometry(0.11, 0.14, 4, 10)), hairM), 0, 0.18, -0.1, false);
       back.scale.set(1.25, 1, 0.55);
       if (!lowDetail) { const band = add(this.head, new THREE.Mesh(geo('band', () => new THREE.TorusGeometry(0.158, 0.012, 6, 20)), trimM), 0, 0.3, -0.005, false); band.rotation.x = Math.PI / 2 - 0.15; }
+    } else if (hair === 'curly') {
+      addCap(1.08);
+      const n = lowDetail ? 7 : 16;
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 * 1.618, r = 0.05 + (i % 3) * 0.035;
+        const c = add(this.head, new THREE.Mesh(geo('curl', () => new THREE.SphereGeometry(0.045, 7, 6)), hairM), Math.cos(a) * r, 0.385 + (i % 2) * 0.02, Math.sin(a) * r - 0.02, false);
+        c.scale.set(1, 0.8, 1);
+      }
+    } else if (hair === 'mohawk') {
+      addCap(1.0, 0.255, mat(hairColor, { transparent: true, opacity: 0.35, roughness: 1 }));
+      const m = add(this.head, new THREE.Mesh(geo('mohawk', () => new THREE.BoxGeometry(0.05, 0.09, 0.3)), hairM), 0, 0.41, -0.02, false); m.rotation.x = -0.15;
+    } else if (hair === 'bald') {
+      /* ראש קרח */
     } else if (hair === 'bun') {
       addCap(1.08);
       add(this.head, new THREE.Mesh(geo('bun', () => new THREE.SphereGeometry(0.06, 10, 8)), hairM), 0, 0.42, -0.06, false);
@@ -399,6 +430,7 @@ export class PlayerModel {
       else if (e === 'call') { P.rsx = -2.9; P.rsz = 0.3; P.rex = -0.1; P.hx = -0.15; }
       else if (e === 'shout') { P.rsx = -1.3; P.rsz = 0.5; P.rex = -1.0; P.lsx = -0.3; P.hx = -0.1; }
       else if (e === 'anthem') { P.rsx = -0.4; P.rsy = -0.9; P.rsz = -0.05; P.rex = -2.0; P.lsx = 0.05; P.lsz = -0.05; P.lex = -0.1; P.hx = -0.08; P.bx = 0; P.lkx = 0.03; P.rkx = 0.03; P.lhx = 0; P.rhx = 0; }
+      else if (e === 'shake') { P.rsx = -1.05; P.rsz = 0.12; P.rex = -0.35; P.lsx = 0.05; P.hx = -0.05; }
       else if (e === 'arms-behind') { P.lsx = 0.35; P.rsx = 0.35; P.lsz = 0.15; P.rsz = -0.15; P.lex = -1.1; P.rex = -1.1; P.bx = 0; }
       else if (e === 'stretch') { const c = Math.sin(t * 1.3 + this.seed); P.lsx = -2.9; P.rsx = -2.9; P.lsz = -0.15 + c * 0.2; P.rsz = 0.15 + c * 0.2; P.bz = c * 0.12; }
     }
@@ -517,6 +549,45 @@ export class PlayerModel {
           P.lsx = -2.7; P.lsz = -0.55; P.rsx = -2.7; P.rsz = 0.55; P.lex = -0.2; P.rex = -0.2; P.hx = -0.55; P.ty = 0; P.py = 0;
           break;
         }
+        case 'cel_robot': {
+          // רובוט: תנועות חדות של ידיים וראש
+          const st = Math.floor(kk * 8) % 4;
+          P.lsx = st % 2 ? -1.55 : -0.2; P.rsx = st % 2 ? -0.2 : -1.55; P.lex = -1.57; P.rex = -1.57; P.hy = [0.5, 0, -0.5, 0][st]; P.bx = 0;
+          break;
+        }
+        case 'cel_windmill': {
+          // טחנת רוח: יד אחת מסתובבת במעגל
+          const a2 = kk * Math.PI * 8;
+          P.rsx = -Math.PI + Math.cos(a2) * Math.PI; P.rsz = 0.25; P.rex = -0.05; P.lsx = 0.2; P.lsz = -0.4; P.bx = -0.05;
+          break;
+        }
+        case 'cel_shush': {
+          // אצבע על השפתיים מול הקהל
+          P.rsx = -1.35; P.rsz = 0.55; P.rex = -2.3; P.lsx = -0.15; P.lsz = -0.3; P.hx = -0.1; P.bx = -0.05;
+          break;
+        }
+        case 'cel_bow': {
+          const q = smooth(Math.min(1, kk * 2.2)) * (kk > 0.8 ? (1 - kk) / 0.2 : 1);
+          P.bx = 0.85 * q; P.hx = 0.3 * q; P.lsx = 0.3; P.rsx = -0.9 * q; P.rsz = 0.9 * q; P.rex = -1.4 * q; P.lex = -0.2;
+          break;
+        }
+        case 'cel_fist': {
+          // קפיצה עם אגרוף לשמיים
+          const j = Math.abs(Math.sin(kk * Math.PI * 3));
+          P.bpy = j * 0.45; P.rsx = -3.0; P.rsz = 0.15; P.rex = -0.15; P.lsx = -0.8; P.lsz = -0.3; P.lex = -1.6; P.lkx = j * 0.6; P.rkx = j * 0.6; P.hx = -0.3;
+          break;
+        }
+        case 'cel_phone': {
+          // שיחת טלפון: יד ליד האוזן
+          P.rsx = -1.2; P.rsz = 1.0; P.rex = -2.5; P.lsx = 0.1; P.lsz = -0.5; P.lex = -1.4; P.hz = 0.2 + Math.sin(kk * 14) * 0.05; P.hy = 0.15;
+          break;
+        }
+        case 'cel_sleep': {
+          // תנומה: נשכב על הדשא עם הידיים מתחת לראש
+          const q = smooth(Math.min(1, kk * 2.5));
+          P.bx = -1.5 * q; P.bpy = -0.85 * q; P.lsx = -2.8 * q; P.rsx = -2.8 * q; P.lsz = -0.9 * q; P.rsz = 0.9 * q; P.lex = -2.2 * q; P.rex = -2.2 * q; P.lkx = 0.3; P.rkx = 0.9 * q; P.rhx = -0.6 * q;
+          break;
+        }
         case 'wave': { P.rsx = -2.7; P.rsz = 0.3 + Math.sin(kk * 18) * 0.35; P.rex = -0.3; break; }
         case 'stumble': { P.bx = 0.55 * bell; P.bz = 0.3 * bell; P.lsx = -0.8 * bell; P.rsx = -0.6 * bell; P.lsz = -0.8 * bell; P.rsz = 0.8 * bell; break; }
         default: break;
@@ -557,9 +628,22 @@ export class PlayerModel {
 }
 
 // זקן יציב לפי שם
-export function beardFor(name) {
+// שחקנים מוכרים עם זקן או שפם (לפי מה שרואים בהם במגרש)
+const KNOWN_BEARD = [
+  [/messi|מסי/i, 'full'], [/salah|סלאח/i, 'full'], [/sergio ramos|סרחיו ראמוס/i, 'full'], [/rodri\b|רודרי/i, 'full'], [/lautaro|לאוטרו/i, 'full'],
+  [/valverde|ואלברדה/i, 'full'], [/bruno fernandes|ברונו פרננדש/i, 'full'], [/casemiro|קאסמירו/i, 'stubble'], [/neymar|ניימאר/i, 'stubble'],
+  [/griezmann|גריזמן/i, 'stubble'], [/enzo fern/i, 'full'], [/ødegaard|odegaard|אודגור/i, 'stubble'], [/kane\b|קיין/i, 'stubble'],
+  [/lewandowski|לבנדובסקי/i, 'stubble'], [/modri|מודריץ׳/i, 'stubble'], [/van dijk|ואן דייק/i, 'full'], [/tchouam|צ׳ואמני/i, 'stubble'],
+  [/פירלו|pirlo/i, 'long'], [/בופון|buffon/i, 'stubble'], [/זיקו|zico/i, 'mustache'], [/ריבאלדו|rivaldo/i, 'stubble'], [/פושקאש|puskas/i, 'stubble'],
+  [/ואן באסטן|van basten/i, 'stubble'], [/רוד חוליט|gullit/i, 'mustache'], [/מתיאוס|matthäus|matthaus/i, 'mustache'], [/ערן זהבי|zahavi/i, 'full'],
+  [/אלי אוחנה|ohana/i, 'mustache'], [/שפיגלר|spiegler/i, 'mustache'], [/ברקוביץ׳|berkovic/i, 'stubble'],
+];
+export function beardFor(name, age = 26) {
+  const n = String(name || '');
+  for (const [re, style] of KNOWN_BEARD) if (re.test(n)) return style;
   let h = 0;
-  for (const ch of String(name || '')) h = (h * 31 + ch.charCodeAt(0)) | 0;
-  const v = Math.abs(h) % 10;
-  return v < 2 ? 'full' : v < 4 ? 'stubble' : null;
+  for (const ch of n) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  const v = Math.abs(h) % 20;
+  if (age < 21) return v < 3 ? 'stubble' : null;
+  return v < 3 ? 'full' : v < 6 ? 'stubble' : v < 8 ? 'goatee' : v < 9 ? 'mustache' : null;
 }

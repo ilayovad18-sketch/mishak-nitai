@@ -717,7 +717,45 @@ export function finishRemaining(career) {
   for (let d = 1; d <= 365; d++) processDay(career, d);
 }
 
+// כדור הזהב: פעם בעונה, לשחקן הכי טוב בעולם לפי הדירוג, העונה של הקבוצה והצורה שלו
+export function ballonDor(career) {
+  const r = mulberry32(career.seed + career.season * 31337);
+  const champs = new Set(LEAGUE_KEYS.map((lk) => sortedTable(career, lk)[0]?.name).filter(Boolean));
+  const top3 = new Set(); for (const lk of LEAGUE_KEYS) sortedTable(career, lk).slice(0, 3).forEach((x) => top3.add(x.name));
+  const cups = Object.values(career.brackets || {}).map((b) => b && b.champion).filter(Boolean);
+  const list = [];
+  for (const c of Object.values(career.clubs)) {
+    for (const p of c.players) {
+      if (p.ovr < 78 && !p.isUser) continue;
+      let sc = p.ovr + (['ST', 'LW', 'RW', 'CAM'].includes(p.pos) ? 1.6 : p.pos === 'GK' ? -2.5 : 0);
+      if (champs.has(c.name)) sc += 3; else if (top3.has(c.name)) sc += 1.2;
+      if (cups.includes(c.name)) sc += 2.5;
+      const h = p.formHist || [];
+      if (h.length) sc += (h.reduce((t, v) => t + v, 0) / h.length - 6.6) * 2.2;
+      if (p.isUser && career.mode === 'player') {
+        const st = career.stats || {}, s0 = career.statsSeason0 || { goals: 0, assists: 0, apps: 0 };
+        const g = (st.goals || 0) - s0.goals, as = (st.assists || 0) - s0.assists;
+        sc += g * 0.22 + as * 0.12;
+      }
+      sc += (r() - 0.5) * 2.4;
+      list.push({ id: p.id, name: p.name, club: c.name, pos: p.pos, nation: p.nation, ovr: p.ovr, isUser: !!p.isUser, mine: c.name === career.club, score: Math.round(sc * 10) / 10 });
+    }
+  }
+  list.sort((x, y) => y.score - x.score);
+  const top = list.slice(0, 5);
+  const res = { season: career.season, top, winner: top[0] || null };
+  career.ballonHistory = [...(career.ballonHistory || []), { season: career.season, name: res.winner?.name, club: res.winner?.club }].slice(-20);
+  if (res.winner && res.winner.isUser) {
+    career.trophies.push({ season: career.season, name: 'כדור הזהב' });
+    if (career.pro) career.pro.cash = (career.pro.cash || 0) + 500;
+  }
+  if (res.winner) addNews(career, `🏆 ${res.winner.name} (${res.winner.club}) זכה בכדור הזהב של עונה ${career.season}`);
+  return res;
+}
+
 export function newSeason(career) {
+  let ballon = null;
+  try { ballon = ballonDor(career); } catch (e) { ballon = null; }
   const summary = {};
   for (const lk of LEAGUE_KEYS) summary[lk] = sortedTable(career, lk)[0]?.name;
   const myPos = sortedTable(career, career.league).findIndex((r) => r.name === career.club) + 1;
@@ -750,6 +788,7 @@ export function newSeason(career) {
   }
   if (career.playerContract) career.playerContract.yearsLeft = Math.max(0, career.playerContract.yearsLeft - 1);
   career.season++;
+  career.statsSeason0 = { ...(career.stats || { goals: 0, assists: 0, apps: 0 }) };
   career.day = 1; career.matchday = 1; career.calendarMonthIdx = 0;
   career.schedule = buildLeagueSchedule(career, r);
   career.splitSeason = true; career.playoff = {};
@@ -771,7 +810,7 @@ export function newSeason(career) {
   }
   rebuildFixtures(career);
   addNews(career, `עונה ${career.season} יוצאת לדרך! בעונה שעברה סיימת במקום ${myPos}.`);
-  return { summary, myPos, promoted: promo.mine && promo.mine.up ? LEAGUES[career.league].name : null, relegated: promo.mine && !promo.mine.up ? LEAGUES[career.league].name : null, oldLeague, wages };
+  return { summary, myPos, promoted: promo.mine && promo.mine.up ? LEAGUES[career.league].name : null, relegated: promo.mine && !promo.mine.up ? LEAGUES[career.league].name : null, oldLeague, wages, ballon };
 }
 
 // ---- מדים ומניעת התנגשות ----

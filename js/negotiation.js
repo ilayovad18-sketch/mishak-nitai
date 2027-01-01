@@ -222,7 +222,7 @@ export function openNegotiation(career, { kind, player, fromClub = null, offer =
         md.close();
         completeTransfer(career, kind, player, fromClub, deal);
         if (onDone) onDone(true, deal);
-        if (career.mode === 'manager' && (kind === 'buy' || kind === 'free')) walkout(player);
+        if (career.mode === 'manager' && (kind === 'buy' || kind === 'free')) walkout(player, squadOf(career));
         else toast(kind === 'sell' ? `${player.name} נמכר!` : 'העסקה נחתמה!', 'ok');
       }, 650);
       return;
@@ -244,7 +244,7 @@ export function openNegotiation(career, { kind, player, fromClub = null, offer =
   render();
 }
 
-export function walkout(player) {
+export function walkout(player, club = null) {
   const ov = document.createElement('div');
   ov.id = 'pack-walkout-overlay';
   ov.innerHTML = `<div class="rays"></div><div class="wo-card"><div class="wo-inner"><div class="wo-ovr num">${player.ovr}</div><div class="num" style="font-weight:900;letter-spacing:2px">${escapeHtml(player.pos)} • ${escapeHtml(player.nation)}</div><div class="wo-face">${portraitHtml(player)}</div><div class="wo-name">${escapeHtml(player.name)}</div></div></div><button class="btn btn-gold btn-lg wo-cta" style="opacity:0;transition:opacity .4s">המשך</button>`;
@@ -256,6 +256,52 @@ export function walkout(player) {
     speak(`איזו החתמה! ${player.name} מצטרף לקבוצה!`, true);
     ov.querySelector('.wo-cta').style.opacity = '1';
   }, 950);
-  const close = () => ov.remove();
+  let stop3d = null;
+  const close = () => { if (stop3d) stop3d(); ov.remove(); };
   ov.querySelector('.wo-cta').addEventListener('click', close);
+  // השחקן עצמו עומד לפני הקלף ועושה את החגיגה שלו
+  if (club) signingScene(ov, player, club).then((stop) => { if (!ov.isConnected) { if (stop) stop(); return; } stop3d = stop; }).catch(() => { /* בלי תלת-ממד נשאר רק הקלף */ });
+}
+
+const SIGN_CELEBS = ['cel_siu', 'cel_jump', 'cel_dance', 'cel_heart', 'cel_flex', 'cel_salute', 'cel_plane', 'cel_knee'];
+async function signingScene(ov, player, club) {
+  const THREE = await import('three');
+  const { PlayerModel, beardFor } = await import('./match/player3d.js');
+  const canvas = document.createElement('canvas');
+  canvas.className = 'wo-3d';
+  ov.appendChild(canvas);
+  ov.classList.add('has3d');
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true }); } catch (e) { canvas.remove(); ov.classList.remove('has3d'); return null; }
+  const W = Math.min(window.innerWidth, 520), H = Math.min(window.innerHeight * 0.78, 620);
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  renderer.setSize(W, H, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  const scene = new THREE.Scene();
+  const cam = new THREE.PerspectiveCamera(30, W / H, 0.1, 50);
+  cam.position.set(0, 1.25, 5.2); cam.lookAt(0, 1.0, 0);
+  scene.add(new THREE.HemisphereLight('#ffffff', '#1e293b', 1.4));
+  const key = new THREE.DirectionalLight('#fff4d6', 2.4); key.position.set(2, 4, 4); scene.add(key);
+  const rim = new THREE.DirectionalLight('#facc15', 1.6); rim.position.set(-3, 3, -3); scene.add(rim);
+  const m = new PlayerModel({ shirt: club.homeColor, shorts: club.homeShorts, socks: club.homeColor, skin: player.skin, hair: player.hair, hairColor: player.hairColor, number: player.num || '', name: player.name, pos: player.pos, beard: beardFor(player.name, player.age), gloves: player.pos === 'GK' ? '#e2e8f0' : null });
+  m.group.position.set(0, 0, 0.4);
+  scene.add(m.group);
+  let h = 0; for (const ch of String(player.name)) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  const cel = SIGN_CELEBS[Math.abs(h) % SIGN_CELEBS.length];
+  let t = 0, last = performance.now(), raf = 0, stopped = false, next = 0.9;
+  const loop = (now) => {
+    if (stopped) return;
+    raf = requestAnimationFrame(loop);
+    const dt = Math.min(0.05, (now - last) / 1000); last = now; t += dt;
+    // נכנס למסך בריצה קלה, ואז חוגג את החתימה
+    const enter = Math.min(1, t / 0.9);
+    m.group.position.x = (1 - enter) * -2.2;
+    m.group.rotation.y = enter < 1 ? 0.9 : Math.sin(t * 0.6) * 0.25;
+    if (t > next && !m.busy) { m.play(cel, 2.2); next = t + 3.2; }
+    m.update(dt, { speed: enter < 1 ? 3.2 : 0, t });
+    renderer.render(scene, cam);
+  };
+  raf = requestAnimationFrame(loop);
+  return () => { stopped = true; cancelAnimationFrame(raf); try { renderer.dispose(); } catch (e) { /* ignore */ } };
 }

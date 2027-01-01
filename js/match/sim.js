@@ -137,6 +137,7 @@ export class Sim {
 
   // ---------- צעד סימולציה ----------
   step(dt, input, input2 = null) {
+    if (this.kickMode && (this.kickMode.kicked || this.kickMode.result)) { input = null; input2 = null; }
     this.stateT += dt;
     if (this.state === 'play' || this.state === 'restart' || this.state === 'kickoff') {
       if (this.state === 'play' && !this.noClock) { this.clock += dt; this.min += dt * this.rate; }
@@ -221,7 +222,8 @@ export class Sim {
     if (!this.fixedControl) {
       // מעבר אוטומטי לשחקן שקיבל כדור
       if (b.owner && b.owner.team === this.userTeam && b.owner !== c && !b.owner.isGK) this.setControlled(b.owner);
-      if ((input.switchPressed || (input.passPressed && b.owner !== c)) && !(b.owner && b.owner.team === this.userTeam)) { this.switchToNearest(); input.passPressed = false; }
+      const airNear = !b.owner && b.y > 0.45 && b.y < 3.4 && len(c.x - b.x, c.z - b.z) < 2.3;
+      if ((input.switchPressed || (input.passPressed && b.owner !== c && !airNear)) && !(b.owner && b.owner.team === this.userTeam)) { this.switchToNearest(); input.passPressed = false; }
       if (!b.owner || b.owner.team !== this.userTeam) {
         const dc = len(this.controlled.x - b.x, this.controlled.z - b.z);
         if (dc > 30 && this.switchCd <= 0) { this.switchToNearest(); this.switchCd = 1.6; }
@@ -264,6 +266,7 @@ export class Sim {
         p.tvx = (ax / al) * ps; p.tvz = (az / al) * ps;
       }
       if (b.owner && b.owner.team !== p.team) this.tryTackle(p, b.owner, dt);
+      if (this.tryAerial(p, input)) return;
       if (input.kickPressed && p.kickCd <= 0) this.slideTackle(p);
       if (input.heightPressed) this.tryHeader(p, true);
     }
@@ -700,6 +703,41 @@ export class Sim {
     return z;
   }
 
+  // כדור באוויר ליד השחקן שלך: בעיטה = וולה, נגיחה או מספרת לשער; מסירה = מסירה באוויר; תרגיל = מספרת
+  tryAerial(p, input) {
+    const b = this.ball;
+    if (b.owner || p.kickCd > 0 || b.y < 0.45) return false;
+    const want = input.kickPressed || input.kickReleased || input.passPressed || input.skillPressed;
+    if (!want) return false;
+    const d = len(p.x - b.x, p.z - b.z);
+    if (d > 2.3 || b.y > 3.4) return false;
+    const dirT = this.dir(p.team);
+    const aim = input.aim || { x: HALF_W * dirT, z: clamp(b.z * 0.3 + (this.rng() - 0.5) * 6, -3.2, 3.2) };
+    p.heading = Math.atan2(b.x - p.x, b.z - p.z);
+    if (input.passPressed) {
+      const t = this.userPassTarget ? this.userPassTarget(p, input, false) : null;
+      const m = t || this.bestPass(p, 0.1) || this.nearestMate(p);
+      this.release(p);
+      const tx = m ? m.x : p.x + dirT * 18, tz = m ? m.z : p.z;
+      const dx = tx - b.x, dz = tz - b.z, l = len(dx, dz) || 1;
+      b.vx = (dx / l) * 16; b.vz = (dz / l) * 16; b.vy = b.y > 1.4 ? 3.5 : 2; b.passTarget = m; b.shot = null;
+      b.lastKicker = p; b.lastTeam = p.team; b.lastPasser = p; b.lastPassT = this.clock;
+      p.act = { type: b.y > 1.4 ? 'header' : 'kick', dur: 0.5, h: 0.8 }; p.actT = 0; p.kickCd = 0.5;
+      this.emit(b.y > 1.4 ? 'header' : 'pass', { p });
+      return true;
+    }
+    const kind = input.skillPressed && b.y > 1.1 ? 'bicycle' : b.y >= 2.15 ? 'bicycle' : b.y >= 1.35 ? 'header' : 'volley';
+    const power = kind === 'volley' ? 0.62 + Math.min(0.3, (input.kickCharge || 0.5) * 0.35) : kind === 'bicycle' ? 0.85 : 0.62;
+    this.shoot(p, power, aim, true);
+    b.lastKicker = p; b.lastTeam = p.team;
+    if (kind === 'header') b.vy = Math.min(b.vy, 2.5);
+    if (kind === 'bicycle') b.vy = Math.min(b.vy, 4);
+    p.act = kind === 'volley' ? { type: 'kick', dur: 0.45, volley: true } : { type: kind, dur: 0.6, h: 1 };
+    p.actT = 0; p.kickCd = 0.6;
+    this.emit(kind, { p });
+    return true;
+  }
+
   tryHeader(p, isUser) {
     const b = this.ball;
     if (b.owner || p.kickCd > 0) return;
@@ -944,7 +982,8 @@ export class Sim {
         this.scoreGoal(s);
         return true;
       }
-      if (this.state === 'goal' && (b.x - gx) * s > 0 && inside) {
+      // הרשת עוצרת את הכדור תמיד, גם באימונים ובפנדלים
+      if ((b.x - gx) * s > 0 && inside) {
         const back = gx + s * (NET_DEPTH - r);
         if ((b.x - back) * s > 0) { b.x = back; b.vx *= -0.2; }
         if (Math.abs(b.z) > GOAL_HALF - r) { b.z = Math.sign(b.z) * (GOAL_HALF - r); b.vz *= -0.2; }
@@ -1278,6 +1317,10 @@ Sim.prototype.watchKick = function (dt) {
   k.t = (k.t || 0) + dt;
   const b = this.ball;
   if (b.owner && b.owner.team !== k.team) { this.endKick('saved'); return; }
+  // אחרי הבעיטה אין המשך: השחקן לא נוגע שוב, והניסיון נגמר
+  if (!k.kicked && !b.owner && (b.shot || len(b.vx, b.vz) > 3)) { k.kicked = true; k.kickT = k.t; }
+  if (k.kicked && b.owner && b.owner.team === k.team) { this.endKick('miss'); return; }
+  if (k.kicked && k.t - k.kickT > 3.5) { this.endKick('miss'); return; }
   if (b.owner && b.owner.team === k.team && k.t > 1.2 && k.oneTouch) { this.endKick('miss'); return; }
   if (!b.owner && len(b.vx, b.vz) < 0.6 && k.t > 1.4) { this.endKick('miss'); return; }
   if (k.t > 6) this.endKick('miss');

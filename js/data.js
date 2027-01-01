@@ -267,7 +267,7 @@ function looksFor(name, nation, r) {
   if (africa.includes(nation)) skin = r() < 0.85 ? 'dark' : 'med';
   else if (tan.includes(nation)) skin = pick(['light', 'tan', 'tan', 'med', 'med', 'dark'], r);
   else skin = pick(['light', 'light', 'light', 'tan', 'med', 'dark'], r);
-  const hair = skin === 'dark' ? pick(['short', 'afro', 'shaved', 'spikes', 'afro'], r) : pick(['short', 'short', 'spikes', 'shaved', 'long'], r);
+  const hair = skin === 'dark' ? pick(['short', 'afro', 'shaved', 'spikes', 'afro', 'curly', 'mohawk'], r) : pick(['short', 'short', 'spikes', 'shaved', 'long', 'curly', 'bun', 'bald'], r);
   const hairColor = skin === 'light' && r() < 0.35 ? pick(['#a16207', '#d6b25e', '#78350f'], r) : pick(['#1c1917', '#1c1917', '#3f2a1d', '#0f172a'], r);
   return { skin, hair, hairColor };
 }

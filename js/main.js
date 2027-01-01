@@ -54,7 +54,7 @@ function showEntry() {
   const saves = countCareers();
   const latest = saves ? loadCareers().sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0))[0] : null;
   renderHome(entry, {
-    saves, latestSave: latest, dev: controlMode(), persistent: isPersistent(),
+    saves, latestSave: latest, allSaves: saves ? loadCareers().sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0)) : [], dev: controlMode(), persistent: isPersistent(),
     account: Account.current(), divBadge: Account.current() ? divisionBadge(Account.current().division) : '',
     diffOptions: Object.entries(C.DIFFICULTY).map(([k, d]) => `<option value="${k}" ${settings.difficulty === k ? 'selected' : ''}>${d.label}</option>`).join(''),
     musicOn: musicWanted && settings.sound,
@@ -75,6 +75,8 @@ function showEntry() {
       online: () => { go(); comingSoon('אונליין', 'משחק מול שחקנים אחרים ברשת צריך שרתי משחק, ואותם עוד לא בנינו. בינתיים אפשר לשחק נגד המחשב בכל המצבים.'); },
       settings: () => openSettings(),
       load: () => showLoad(),
+      openSave: (id) => { const c = loadCareers().find((x) => x.id === id); if (c) { go(); openCareer(c); } },
+      deleteSave: async (id) => { const c = loadCareers().find((x) => x.id === id); if (!c) return; if (await askDeleteCareer(c)) showEntry(); },
       dashboard: () => { go(); openDashboard(); },
       leaders: () => { go(); openLeaders(showEntry); },
       friends: () => { go(); openFriends(showEntry); },
@@ -847,33 +849,49 @@ try {
 } catch (e) { /* ignore */ }
 
 // ===================== החנות =====================
-let storeCat = 'kit';
+let storeCat = 'kit', storeFilter = 'all', storeSort = 'def';
 function openStore() {
   Store.refresh().then(() => { if (document.querySelector('.store-modal')) renderStore(); });
-  const md = openModal('<div class="store-modal"></div>', { cls: 'modal-wide' });
+  const md = openModal('<div class="store-modal"></div>', { cls: 'modal-wide store-wrap' });
   const root = md.m.querySelector('.store-modal');
+  const CEL_ICO = { cel_plane: '✈️', cel_salute: '🫡', cel_flex: '💪', cel_backflip: '🤸', cel_robot: '🤖', cel_windmill: '🌀', cel_shush: '🤫', cel_bow: '🙇', cel_fist: '✊', cel_phone: '📞', cel_sleep: '😴' };
   function preview(id, it) {
-    if (it.cat === 'kit') return kitSwatch(it.shirt, it.shorts, 56);
-    if (it.cat === 'crest') return crestImg({ name: it.name, homeColor: '#1d4ed8', homeShorts: '#facc15', crest: { ...it.crest, c1: '#1d4ed8', c2: '#facc15' } }, 56);
-    return `<span class="st-ico">${{ song: '🎵', stadium: '🏟️', cel: '🕺', legend: '⭐' }[it.cat]}</span>`;
+    if (it.cat === 'kit') return kitSwatch(it.shirt, it.shorts, 64);
+    if (it.cat === 'crest') return crestImg({ name: it.name, homeColor: '#1d4ed8', homeShorts: '#facc15', crest: { ...it.crest, c1: '#1d4ed8', c2: '#facc15' } }, 64);
+    if (it.cat === 'cel') return `<span class="st-ico">${CEL_ICO[id] || '🕺'}</span>`;
+    if (it.cat === 'legend') return `<span class="st-ico">⭐</span><span class="st-ovr num">${it.player.ovr}</span>`;
+    if (it.cat === 'stadium') return `<span class="st-ico">${id === 'stadium_neon' ? '🌃' : id === 'stadium_mega' ? '🏟️' : '🏠'}</span>`;
+    return `<span class="st-ico">🎵</span>`;
   }
   function renderStore() {
     const bal = Store.balance();
-    const items = Object.entries(Store.ITEMS).filter(([, it]) => it.cat === storeCat);
+    const all = Object.entries(Store.ITEMS).filter(([, it]) => it.cat === storeCat);
     const free = storeCat === 'song' ? [['song_classic', { name: Store.FREE_NAMES.song_classic, price: 0, cat: 'song' }]] : storeCat === 'stadium' ? [['stadium_club', { name: Store.FREE_NAMES.stadium_club, price: 0, cat: 'stadium' }]] : [];
-    const hint = { kit: 'המדים מופיעים בבחירת המדים במשחק המהיר ובמסך המשחק בקריירה.', crest: 'בוחרים את הסמל ללשונית המועדון בקריירה.', song: 'השיר שבשימוש מתנגן כשאתה מבקיע.', stadium: 'האצטדיון שבשימוש משמש במשחקים מהירים ובמשחקי הבית שלך.', cel: 'חגיגות שקנית מופיעות בבחירת החגיגה אחרי שער.', legend: 'שחקני אגדה מקוריים מצטרפים לקבוצה שלך במצב "הקבוצה שלי".' }[storeCat];
-    root.innerHTML = `<div class="row"><h2 style="margin:0">🛒 החנות</h2><span class="sp"></span><span class="st-bal">🪙 <bdi class="num">${bal.toLocaleString('he-IL')}</bdi></span><button class="btn btn-ghost btn-sm" data-close>סגירה</button></div>
-      <p class="muted" style="margin:6px 0 10px;font-size:13px">קונים רק במטבעות של המשחק, שמרוויחים מכל משחק: 150 על ניצחון, 70 על תיקו ו-30 על הפסד, ועוד אתגר יומי. אין כאן כסף אמיתי.${Account.signedIn() ? ' הקניות נשמרות בחשבון שלך.' : ' כאורח, הקניות נשמרות במכשיר הזה.'}</p>
-      <div class="subtabs">${Store.CATEGORIES.map(([k, ic, l]) => `<button class="btn btn-sm ${storeCat === k ? 'btn-gold' : 'btn-ghost'}" data-scat="${k}">${ic} ${l}</button>`).join('')}</div>
+    let items = [...free, ...all];
+    if (storeFilter === 'own') items = items.filter(([id]) => Store.owns(id));
+    else if (storeFilter === 'new') items = items.filter(([, it]) => it.isNew);
+    else if (storeFilter === 'afford') items = items.filter(([id, it]) => !Store.owns(id) && it.price <= bal);
+    items.sort((a, b) => storeSort === 'price' ? a[1].price - b[1].price : storeSort === 'priceDesc' ? b[1].price - a[1].price : 0);
+    const counts = Object.fromEntries(Store.CATEGORIES.map(([k]) => [k, Object.values(Store.ITEMS).filter((it) => it.cat === k).length]));
+    const ownN = Object.fromEntries(Store.CATEGORIES.map(([k]) => [k, Object.keys(Store.ITEMS).filter((id) => Store.ITEMS[id].cat === k && Store.owns(id)).length]));
+    const hint = { kit: 'המדים מופיעים בבחירת המדים במשחק המהיר ובמסך המשחק בקריירה.', crest: 'בוחרים את הסמל בלשונית המועדון בקריירה.', song: 'השיר שבשימוש מתנגן כשאתה מבקיע.', stadium: 'האצטדיון שבשימוש משמש במשחקים מהירים ובמשחקי הבית שלך.', cel: 'חגיגות שקנית מופיעות בבחירת החגיגה אחרי שער.', legend: 'שחקני אגדה מקוריים מצטרפים לקבוצה שלך במצב "הקבוצה שלי".' }[storeCat];
+    const chip = (k, l) => `<button class="st-chip ${storeFilter === k ? 'on' : ''}" data-sf="${k}">${l}</button>`;
+    root.innerHTML = `<div class="st-head"><div><h2 style="margin:0">🛒 החנות</h2><span class="muted" style="font-size:12.5px">קונים רק במטבעות של המשחק: 150 על ניצחון, 70 על תיקו, 30 על הפסד ועוד אתגר יומי</span></div><span class="sp"></span><span class="st-bal">🪙 <bdi class="num">${bal.toLocaleString('he-IL')}</bdi></span><button class="btn btn-ghost btn-sm" data-close aria-label="סגירה">✕</button></div>
+      <div class="st-tabs">${Store.CATEGORIES.map(([k, ic, l]) => `<button class="st-tab ${storeCat === k ? 'on' : ''}" data-scat="${k}"><span class="st-tab-ic">${ic}</span><span>${l}</span><em class="num">${ownN[k]}/${counts[k]}</em></button>`).join('')}</div>
+      <div class="st-bar">${chip('all', 'הכל')}${chip('new', '✨ חדש')}${chip('afford', '🪙 אפשר לקנות')}${chip('own', '✔ שלי')}<span class="sp"></span><select class="st-sort" aria-label="מיון"><option value="def" ${storeSort === 'def' ? 'selected' : ''}>מיון רגיל</option><option value="price" ${storeSort === 'price' ? 'selected' : ''}>מהזול ליקר</option><option value="priceDesc" ${storeSort === 'priceDesc' ? 'selected' : ''}>מהיקר לזול</option></select></div>
       <p class="muted" style="margin:0 0 8px;font-size:12.5px">${hint}</p>
-      <div class="st-grid">${[...free, ...items].map(([id, it]) => {
+      <div class="st-grid">${items.map(([id, it]) => {
         const own = Store.owns(id), on = Store.equipped(it.cat) === id;
-        const label = it.cat === 'cel' || it.cat === 'legend' ? (own ? '✔ שלך' : `🪙 ${it.price}`) : on ? '✔ בשימוש' : own ? 'להשתמש' : `🪙 ${it.price}`;
+        const [rk, rl] = it.price ? Store.rarityOf(it) : ['common', 'חינם'];
+        const label = it.cat === 'cel' || it.cat === 'legend' ? (own ? '✔ שלך' : `🪙 ${it.price.toLocaleString('he-IL')}`) : on ? '✔ בשימוש' : own ? 'להשתמש' : `🪙 ${it.price.toLocaleString('he-IL')}`;
         const extra = it.player ? `<span class="muted" style="font-size:12px">${it.player.pos} • דירוג <bdi class="num">${it.player.ovr}</bdi></span>` : '';
-        return `<div class="st-item ${on ? 'on' : ''} ${own ? 'own' : ''}"><div class="st-prev">${preview(id, it)}</div><b>${escapeHtml(it.name)}</b>${extra}<div class="row" style="gap:6px;justify-content:center">${it.cat === 'song' ? `<button class="btn btn-ghost btn-sm" data-hear="${id}">▶ להאזין</button>` : ''}<button class="btn ${own ? 'btn-ghost' : 'btn-gold'} btn-sm" data-buy="${id}" ${(own && (it.cat === 'cel' || it.cat === 'legend')) || on ? 'disabled' : ''}>${label}</button></div></div>`;
-      }).join('')}</div>`;
+        const poor = !own && it.price > bal;
+        return `<div class="st-item r-${rk} ${on ? 'on' : ''} ${own ? 'own' : ''}">${it.isNew && !own ? '<span class="st-new">חדש</span>' : ''}<span class="st-rar">${rl}</span><div class="st-prev">${preview(id, it)}</div><b>${escapeHtml(it.name)}</b>${extra}<div class="st-act">${it.cat === 'song' ? `<button class="btn btn-ghost btn-sm" data-hear="${id}" aria-label="להאזין">▶</button>` : ''}<button class="btn ${own ? 'btn-ghost' : poor ? 'btn-ghost st-poor' : 'btn-gold'} btn-sm" data-buy="${id}" ${on || (own && (it.cat === 'cel' || it.cat === 'legend')) ? 'disabled' : ''}>${label}</button></div></div>`;
+      }).join('') || '<p class="muted" style="grid-column:1/-1;text-align:center">אין פריטים כאן. נסה סינון אחר</p>'}</div>`;
     root.querySelector('[data-close]').onclick = () => md.close();
     root.querySelectorAll('[data-scat]').forEach((b) => (b.onclick = () => { storeCat = b.dataset.scat; sfx('click'); renderStore(); }));
+    root.querySelectorAll('[data-sf]').forEach((b) => (b.onclick = () => { storeFilter = b.dataset.sf; sfx('click'); renderStore(); }));
+    root.querySelector('.st-sort').onchange = (e) => { storeSort = e.target.value; renderStore(); };
     root.querySelectorAll('[data-hear]').forEach((b) => (b.onclick = () => { unlock(); goalSong(true, b.dataset.hear); }));
     root.querySelectorAll('[data-buy]').forEach((b) => (b.onclick = async () => {
       const id = b.dataset.buy;
